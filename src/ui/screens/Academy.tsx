@@ -22,7 +22,7 @@ export function AcademyScreen() {
   const [sort, setSort] = useState('potential');
   const [selectedId, setSelectedId] = useState(academy.prospects[0]?.player.id);
   const assessedPotential = (prospect: (typeof academy.prospects)[number]) => prospect.assessed ? prospectReport(prospect.player, team).high : 0;
-  const rows = academy.prospects.filter((p) => tab === 'Avaliações' ? p.assessed : tab === 'Promoções' ? p.status === 'promoted' : true).sort((a, b) =>
+  const rows = academy.prospects.filter((p) => tab === 'Promoções' ? p.status === 'promoted' : p.status === 'available' && (tab !== 'Avaliações' || p.assessed)).sort((a, b) =>
     sort === 'age' ? a.player.age - b.player.age : (sort === 'potential' ? assessedPotential(b) - assessedPotential(a) : 0) || b.player.overall - a.player.overall);
   const selected = rows.find((p) => p.player.id === selectedId) ?? rows[0];
   const report = selected?.assessed ? prospectReport(selected.player, team) : null;
@@ -75,12 +75,12 @@ export function AcademyScreen() {
             {report && <Level label="Força atual em relação ao potencial estimado" value={100 * selected.player.overall / report.high} />}
           </div>
         </div>
-        <p className={styles.notice}>{selected.status === 'promoted' ? 'Já faz parte do elenco profissional.' : selected.status === 'released' ? 'Dispensado desta seleção da base.' : report ? `${report.readiness} ${report.development} ${report.uncertainty}` : 'O departamento de base ainda não emitiu um parecer.'}</p>
-        <div className={views.inline} style={{ flexWrap: 'wrap' }}>
+        <p className={styles.notice}>{selected.status === 'promoted' ? 'Promoção ao elenco profissional registrada.' : report ? `${report.readiness} ${report.development} ${report.uncertainty}` : 'O departamento de base ainda não emitiu um parecer.'}</p>
+        {selected.status === 'available' && <div className={views.inline} style={{ flexWrap: 'wrap' }}>
           <button className={styles.secondaryButton} aria-label={`Avaliar ${selected.player.name}`} disabled={!available || selected.assessed || team.budget < careerConfig.assessmentFee} onClick={() => state.assessYouth(selected.player.id)}>Avaliar jogador</button>
           <button className={styles.primaryButton} aria-label={`Promover ${selected.player.name}`} disabled={!available || academy.promoted >= careerConfig.maxPromotions || team.budget < salary * 2 || rosterSize(career, team.id) >= 35} onClick={() => state.promoteYouth(selected.player.id)}>Promover ao principal</button>
           <button className={styles.textButton} disabled={!available} onClick={() => state.releaseYouth(selected.player.id)}>Dispensar</button>
-        </div>
+        </div>}
       </section>}
     </div>
   </>;

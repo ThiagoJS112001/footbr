@@ -1,8 +1,10 @@
 import type { Match } from './Match';
 import type { Team } from './Team';
+import type { Tiebreak } from '../career/leagueCatalog';
 
 export interface LeagueRound {
   round: number;
+  day?: number;
   matches: Match[];
 }
 
@@ -25,9 +27,11 @@ export interface LeagueRules {
   promotionSpots: number;
   qualificationSpots: number;
   relegationSpots: number;
+  tiebreaks?: readonly Tiebreak[];
 }
 
 export interface League {
+  competitionId?: string;
   id: string;
   name: string;
   teams: Team[];

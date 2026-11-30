@@ -11,7 +11,7 @@ npm test
 npm run build
 ```
 
-Requer **Node.js 22.19 ou superior**. `npm run dev` inicia a interface e o backend local de importação. Sem chave, **Importação de Dados**, no menu inicial, oferece dois clubes fictícios por divisão para testar o fluxo completo. **Novo jogo** continua usando a base fictícia original.
+Requer **Node.js 22.19 ou superior**. `npm run dev` inicia a interface e o backend local de importação. Sem chave, **Importação de Dados**, no menu inicial, oferece dois clubes fictícios por divisão para testar o fluxo completo. Em **Novo jogo**, escolha até dez ligas em oito países. A base fictícia brasileira faz parte desse universo. [Ligas internacionais](docs/LIGAS-INTERNACIONAIS.md)
 
 ## Aplicativo para Windows
 

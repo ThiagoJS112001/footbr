@@ -1,7 +1,7 @@
 import type { Team } from '../models';
 import { clubProfile, identityHash } from '../models/personality';
 import { clubAcademy, promoteForClub, prospectSalary, saveAcademy } from './academy';
-import { addFinance, isWindowOpen, type Career } from './career';
+import { addFinance, tradeOpen, transferRound, type Career } from './career';
 import { appendTransfer, rosterSize, spendingRoom } from './market';
 import type { Prospect } from './types';
 import { ownTeam, requireManagedClub, worldTeams } from './world';
@@ -54,8 +54,9 @@ function transferYouth(career: Career, buyer: Team, seller: Team, prospect: Pros
 
 export function offerYouth(career: Career, id: string, fee: number, round: number): { career: Career; message: string } {
   requireManagedClub(career);
+  round = transferRound(career, round);
   const buyer = ownTeam(career);
-  if (!isWindowOpen(round)) throw new Error('A janela de contratações está fechada.');
+  if (!tradeOpen(career, round)) throw new Error('A janela de contratações está fechada.');
   if (clubAcademy(career, buyer).prospects.length >= capacity) throw new Error('A base tem espaço para até oito atletas por temporada.');
   if (!Number.isSafeInteger(fee) || fee < 1000 || fee > spendingRoom(buyer)) throw new Error('Informe um valor válido que preserve a reserva da folha.');
   const row = youthCandidates(career).find(({ prospect }) => prospect.player.id === id);
@@ -68,10 +69,10 @@ export function offerYouth(career: Career, id: string, fee: number, round: numbe
 }
 
 export function processAiYouth(career: Career, round: number): Career {
-  if (round !== 3 && round !== 22) return career;
+  if (round !== 3 && round !== (career.settings ? 24 : 22)) return career;
   let next = career;
   const teams = worldTeams(career).filter((team) => team.id !== career.selectedTeamId || career.systems.board.status === 'dismissed');
-  const buyers = teams.filter((team) => clubProfile(team) === 'academy').sort((a, b) => identityHash(`${a.id}:${career.season}:${round}`) - identityHash(`${b.id}:${career.season}:${round}`));
+  const buyers = teams.filter((team) => clubProfile(team) === 'academy' && tradeOpen(career, round, team)).sort((a, b) => identityHash(`${a.id}:${career.season}:${round}`) - identityHash(`${b.id}:${career.season}:${round}`));
   for (const buyer of buyers.slice(0, 2)) {
     if (clubAcademy(next, buyer).prospects.length >= capacity) continue;
     const seller = teams.find((team) => team.id !== buyer.id && activeProspects(next, team).length >= 4);

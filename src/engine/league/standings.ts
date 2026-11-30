@@ -28,10 +28,10 @@ function accumulate(rows: Map<string, LeagueStanding>, matches: readonly Match[]
   for (const row of rows.values()) row.goalDifference = row.goalsFor - row.goalsAgainst;
 }
 
-const primaryOrder = (a: LeagueStanding, b: LeagueStanding) => b.points - a.points || b.wins - a.wins || b.goalDifference - a.goalDifference || b.goalsFor - a.goalsFor;
-
 /** Confronto direto é uma minitabela entre todos os clubes empatados. */
 export function calculateStandings(league: League, seed: number): LeagueStanding[] {
+  const tiebreaks = league.rules.tiebreaks ?? ['wins', 'goalDifference', 'goalsFor'] as const;
+  const primaryOrder = (a: LeagueStanding, b: LeagueStanding) => b.points - a.points || tiebreaks.map((key) => b[key] - a[key]).find(Boolean) || 0;
   const rng = createRng(seed);
   const matches = league.schedule.flatMap((round) => round.matches);
   const rows = new Map(league.teams.map((team) => [team.id, emptyStanding(team.id)]));

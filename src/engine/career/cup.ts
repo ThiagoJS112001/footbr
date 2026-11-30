@@ -8,32 +8,46 @@ import type { Cup, CupRound } from './types';
 import type { Career } from './career';
 import { addFinance, seasonSeed } from './career';
 import { careerConfig as config } from './config';
-import { completedRounds, replaceTeams, worldTeams } from './world';
+import { completedRounds, replaceTeams, worldLeagues, worldTeams } from './world';
+import { leagueDay, leagueDefinition } from './leagueCatalog';
+import { simulationConfig } from '../simulation/config';
 import { derbyAttendance } from './stories';
 import { captureAwardsContext, finalizeCupAwards, noteManagedCoach } from './awards';
 
 function fixtures(id: string, stage: number, ids: string[], weeks?: number[]): CupRound {
   const matches: Match[] = [];
   for (let i = 0; i < ids.length; i += 2) matches.push({ id: `${id}-${stage}-${i / 2}`, homeTeamId: ids[i], awayTeamId: ids[i + 1], status: 'scheduled', homeLineup: null, awayLineup: null, score: null, events: [], statistics: null });
-  return { round: stage + 1, name: weeks ? ['Quartas de final', 'Semifinal', 'Final'][3 - weeks.length + stage] : config.cupNames[stage], afterRound: (weeks ?? config.cupWeeks)[stage], matches };
+  return { round: stage + 1, name: config.cupNames[config.cupNames.length - (weeks?.length ?? config.cupWeeks.length) + stage], afterRound: (weeks ?? config.cupWeeks)[stage], matches };
 }
 export function createCup(teams: Team[], seed: number, season: number, deferred = false): Cup {
   const ids = teams.map((t) => t.id);
   const rng = createRng((seed ^ 0xc0ffee) >>> 0);
   for (let i = ids.length - 1; i > 0; i--) { const j = randomInt(rng, 0, i); [ids[i], ids[j]] = [ids[j], ids[i]]; }
   const id = `cup-${seed}-${season}`;
-  const preliminaries = 2 * (ids.length - 32);
-  return { id, name: 'Copa dos Horizontes', status: deferred ? 'deferred' : 'active', rounds: deferred ? [] : [fixtures(id, 0, ids.slice(0, preliminaries))], byeTeamIds: deferred ? [] : ids.slice(preliminaries), championId: null };
+  const small = ids.length === 20;
+  const weeks = small ? config.cupWeeks.slice(1) : undefined;
+  const preliminaries = 2 * (ids.length - (small ? 16 : 32));
+  return { id, name: 'Copa dos Horizontes', ...(weeks ? { weeks } : {}), status: deferred ? 'deferred' : 'active',
+    rounds: deferred ? [] : [fixtures(id, 0, ids.slice(0, preliminaries), weeks)], byeTeamIds: deferred ? [] : ids.slice(preliminaries), championId: null };
 }
 export const pendingCupRound = (career: Career, cup = career.systems.cup) => cup.status === 'active' ? cup.rounds.find((r) => r.matches.some((m) => m.status !== 'finished')) : undefined;
-export const dueCupRound = (career: Career, cup = career.systems.cup) => { const round = pendingCupRound(career, cup); return round && round.afterRound <= completedRounds(career) ? round : undefined; };
+export function cupDay(cup: Cup, stage: CupRound): number {
+  if (cup.id.startsWith('state-')) return 147 + stage.round * 3;
+  return leagueDay(leagueDefinition('BR-A')!, stage.afterRound) + (cup.id.startsWith('continental-') ? 2 : 1);
+}
+export const dueCupRound = (career: Career, cup = career.systems.cup) => {
+  const round = pendingCupRound(career, cup);
+  return round && (career.settings ? cupDay(cup, round) <= career.settings.day : round.afterRound <= completedRounds(career)) ? round : undefined;
+};
 export function cupLeague(career: Career, cup = career.systems.cup): League {
   const stage = dueCupRound(career, cup);
   if (!stage) throw new Error('Não há rodada da copa para jogar agora.');
-  return { id: cup.id, name: cup.name, teams: [...worldTeams(career), ...cupGuests(cup)], schedule: [{ round: stage.round, matches: stage.matches }], standings: [], rules: { promotionSpots: 0, qualificationSpots: 0, relegationSpots: 0 } };
+  const participants = new Set(stage.matches.flatMap((match) => [match.homeTeamId, match.awayTeamId]));
+  return { id: cup.id, name: cup.name, teams: [...worldTeams(career), ...cupGuests(cup)].filter((team) => participants.has(team.id)), schedule: [{ round: stage.round, matches: stage.matches }], standings: [], rules: { promotionSpots: 0, qualificationSpots: 0, relegationSpots: 0 } };
 }
 export function startCupRound(career: Career, lineup?: Lineup | null, overrides: Record<string, Lineup> = {}, cup = career.systems.cup): RoundSession {
-  return startRound(cupLeague(career, cup), (seasonSeed(career) ^ 0xc0ffee) >>> 0, { ...overrides, ...(lineup && career.selectedTeamId ? { [career.selectedTeamId]: lineup } : {}) });
+  return startRound(cupLeague(career, cup), (seasonSeed(career) ^ 0xc0ffee) >>> 0, { ...overrides, ...(lineup && career.selectedTeamId ? { [career.selectedTeamId]: lineup } : {}) },
+    simulationConfig, career.settings ? career.selectedTeamId ?? '' : undefined);
 }
 
 /** Pênaltis decidem o vencedor sem somar gols à artilharia ou ao placar dos 90 minutos. */
@@ -123,6 +137,19 @@ export function createContinentalCups(ranking: string[], cupChampion: string | n
     const guests = domestic.map((_, slot) => id + '-guest-' + slot);
     return createKnockout(id, name, domestic.flatMap((team, slot) => [team, guests[slot]]), index === 0 ? [10, 24, 37] : [11, 25, 38], guests);
   });
+}
+
+export function createInternationalCups(career: Parameters<typeof worldLeagues>[0], seed: number, season: number, previous?: Career) {
+  const brazil = worldLeagues(career).filter((league) => league.teams[0].countryId === 'BR');
+  const teams = brazil.flatMap((league) => league.teams);
+  const cup = createCup(teams, seed, season, teams.length === 0);
+  const standings = (country: string) => previous && worldLeagues(previous).filter((league) => league.teams[0].countryId === country)
+    .sort((a, b) => a.teams[0].division - b.teams[0].division)[0]?.standings.map((row) => row.teamId) || [];
+  const brazilRanking = [...new Set([...(previous?.systems.cup.championId ? [previous.systems.cup.championId] : []), ...standings('BR')])];
+  const argentinaRanking = standings('ARG');
+  const ranking = brazilRanking.length && argentinaRanking.length
+    ? brazilRanking.slice(0, 4).flatMap((id, index) => [id, argentinaRanking[index]]) : [...brazilRanking, ...argentinaRanking];
+  return { cup, stateCups: createStateCups(teams, seed), continentalCups: ranking.length ? createContinentalCups(ranking, null, seed) : [] };
 }
 
 const guestCities = ['Puerto Aurora', 'Villa Nevada', 'Monte del Plata', 'Lago Andino'];

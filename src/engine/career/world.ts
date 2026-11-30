@@ -1,12 +1,14 @@
 import type { Team } from '../models';
 import type { Career } from './career';
 
-type Divisions = Pick<Career, 'league' | 'otherLeague' | 'extraLeague'>;
-export const worldLeagues = ({ league, otherLeague, extraLeague }: Divisions) => [league, otherLeague, ...(extraLeague ? [extraLeague] : [])];
-export const worldTeams = (career: Divisions) => worldLeagues(career).flatMap((league) => league.teams);
+type Divisions = Pick<Career, 'league' | 'otherLeague' | 'extraLeague' | 'additionalLeagues' | 'settings'>;
+export const allWorldLeagues = ({ league, otherLeague, extraLeague, additionalLeagues }: Divisions) => [league, otherLeague, ...(extraLeague ? [extraLeague] : []), ...(additionalLeagues ?? [])];
+export const worldLeagues = (career: Divisions) => allWorldLeagues(career).filter((league) => !career.settings || career.settings.activeLeagueIds.includes(league.competitionId!));
+export const worldTeams = (career: Divisions) => allWorldLeagues(career).flatMap((league) => league.teams);
+export const activeTeams = (career: Divisions) => worldLeagues(career).flatMap((league) => league.teams);
 export function arrangeDivisions(leagues: Career['league'][], league: Career['league']) {
-  const [otherLeague, extraLeague] = leagues.filter((division) => division !== league);
-  return { league, otherLeague, extraLeague };
+  const [otherLeague, extraLeague, ...additionalLeagues] = leagues.filter((division) => division !== league);
+  return { league, otherLeague, extraLeague, additionalLeagues: additionalLeagues.length ? additionalLeagues : undefined };
 }
 export const ownTeam = (career: Career) => worldTeams(career).find((t) => t.id === career.selectedTeamId)!;
 export function requireManagedClub(career: Career): void {
@@ -17,6 +19,7 @@ export const completedRounds = (career: Pick<Career, 'league'>) => career.league
 export const monthlyPayroll = (team: Team) => team.squad.reduce((sum, p) => sum + (p.contract?.salary ?? 0), 0);
 export function replaceTeams(career: Career, teams: Team[]): Career {
   const replacements = new Map(teams.map((t) => [t.id, { ...t, payroll: monthlyPayroll(t) }]));
-  const leagues = worldLeagues(career).map((league) => ({ ...league, teams: league.teams.map((t) => replacements.get(t.id) ?? t) }));
+  const leagues = allWorldLeagues(career).map((league) => league.teams.some((team) => replacements.has(team.id))
+    ? { ...league, teams: league.teams.map((t) => replacements.get(t.id) ?? t) } : league);
   return { ...career, ...arrangeDivisions(leagues, leagues[0]) };
 }

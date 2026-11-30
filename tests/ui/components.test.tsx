@@ -142,8 +142,8 @@ describe('componentes da interface', () => {
 
   it('permite novo jogo, escolha, navegação e avanço de rodada pelo painel', async () => {
     const user = userEvent.setup();
+    useGameStore.getState().startNewGame(42);
     render(<App />);
-    await user.click(screen.getByRole('button', { name: 'Novo jogo' }));
     expect(screen.getAllByRole('button', { name: /^Assumir / })).toHaveLength(20);
     await user.click(screen.getAllByRole('button', { name: /^Assumir / })[0]);
     act(() => useGameStore.getState().sponsor('raiz'));
@@ -226,7 +226,7 @@ describe('componentes da interface', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(suspendedName);
     expect(screen.getByRole('button', { name: 'Jogar partida' })).toBeDisabled();
     const replacement = team.squad.find((p) => p.primaryPosition === 'GK' && p.id !== suspended && !p.injury && !p.discipline.suspendedMatches)!;
-    dragPlayer(screen.getByText(replacement.name).closest('tr')!, screen.getByTitle(`${suspendedName} · Suspenso`));
+    dragPlayer(screen.getByText(replacement.name).closest('tr')!, screen.getByTitle((title) => title.startsWith(`${suspendedName} ·`) && title.includes('Suspenso.')));
     expect(useGameStore.getState().lineup?.starterIds[0]).toBe(replacement.id);
     const bank = within(screen.getByRole('table', { name: 'Reservas' }));
     const injuredRow = within(bank.getByText(injured.name).closest('tr')!);
@@ -258,15 +258,26 @@ describe('componentes da interface', () => {
     render(<App />);
     const outside = team.squad.find((player) => !lineup.starterIds.includes(player.id) && !lineup.substituteIds.includes(player.id) && !player.injury && !player.discipline.suspendedMatches)!;
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    const striker = team.squad.find((p) => lineup.starterIds.includes(p.id) && p.primaryPosition === 'ST')!;
+    const slotFor = (name: string) => screen.getByTitle((title) => title.startsWith(`${name} · Posição natural`));
+    dragPlayer(slotFor(striker.name), slotFor(starter.name));
+    expect(getLineup().starterIds[0]).toBe(striker.id);
+    expect(slotFor(striker.name)).toHaveAttribute('title', expect.stringContaining('Compatibilidade: 7%'));
+    const improvisedCard = slotFor(striker.name).closest('g')!;
+    expect(improvisedCard).not.toHaveTextContent('! 7%');
+    expect(improvisedCard.querySelector('rect[y="18"]')).toHaveAttribute('fill', '#502329');
+    expect(slotFor(starter.name)).toHaveAttribute('title', expect.stringContaining('Improvisação de alto risco'));
+    dragPlayer(slotFor(striker.name), slotFor(starter.name));
+    expect(getLineup().starterIds[0]).toBe(starter.id);
     dragPlayer(row('Não relacionados', outside.name), screen.getByRole('heading', { name: 'Reservas (10/10)' }));
     expect(getLineup().substituteIds).toEqual(lineup.substituteIds);
-    dragPlayer(row('Reservas', reserve.name), screen.getByTitle(starter.name));
+    dragPlayer(row('Reservas', reserve.name), screen.getByTitle((title) => title.startsWith(`${starter.name} · Posição natural`)));
     expect(getLineup().starterIds[0]).toBe(reserve.id);
     expect(getLineup().substituteIds).toContain(starter.id);
 
     dragPlayer(row('Reservas', starter.name), screen.getByRole('heading', { name: /Não relacionados/ }));
     expect(getLineup().substituteIds).not.toContain(starter.id);
-    dragPlayer(row('Não relacionados', starter.name), screen.getByTitle(reserve.name));
+    dragPlayer(row('Não relacionados', starter.name), screen.getByTitle((title) => title.startsWith(`${reserve.name} · Posição natural`)));
     expect(getLineup().starterIds[0]).toBe(starter.id);
     expect(getLineup().substituteIds).not.toContain(reserve.id);
 

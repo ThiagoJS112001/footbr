@@ -6,18 +6,21 @@ import { Icon } from '../components/Icon';
 import { SaveControls } from '../components/SaveControls';
 import { TacticalPitch } from '../components/TacticalPitch';
 import { useGameStore } from '../store/gameStore';
-import { readSlot } from '../store/saveSlots';
+import { readSlot, saveSlotInfo } from '../store/saveSlots';
 import { decodeStoredSave } from '../store/saveStorage';
 import styles from './Menu.module.css';
+import { leagueCatalog } from '../../engine/career/leagueCatalog';
 
 function readSavedCareers() {
   return [0, 1, 2, 3].flatMap((slot) => {
     try {
       const raw = readSlot(slot);
       if (!raw) return [];
+      const summary = saveSlotInfo(raw);
+      if (summary) return [{ slot, ...summary }];
       const { career } = decodeSave(decodeStoredSave(raw));
       const team = career.league.teams.find(({ id }) => id === career.selectedTeamId);
-      return team ? [{ slot, team, season: career.season }] : [];
+      return team ? [{ slot, teamName: team.name, leagueName: career.settings ? career.league.name : `Série ${['A', 'B', 'C'][team.division - 1]}`, season: career.season }] : [];
     } catch {
       return [];
     }
@@ -25,14 +28,14 @@ function readSavedCareers() {
 }
 
 const features = [
-  'Dispute três divisões e a Copa dos Horizontes.',
+  'Escolha suas ligas e dispute campeonatos em oito países.',
   'Monte a escalação e ajuste as táticas do seu clube.',
   'Negocie transferências e desenvolva jogadores na base.',
   'Importe dados e monte sua própria base de clubes.',
 ];
 
 export function Menu() {
-  const { startNewGame, selectedTeamId, navigate, error, live, isAdvancing, loadGame, saveStatus, lineup, season, source } = useGameStore();
+  const { startBrasileiraoGame, selectedTeamId, navigate, error, live, isAdvancing, loadGame, saveStatus, lineup, season, source } = useGameStore();
   const [showSaves, setShowSaves] = useState(false);
   const savesId = useId();
   const saves = useMemo(readSavedCareers, [saveStatus]);
@@ -54,8 +57,11 @@ export function Menu() {
             onClick={() => selectedTeamId ? navigate('dashboard') : loadGame(saves[0].slot)}>
             <Icon name="match" /> {live ? 'Retomar partida' : 'Continuar jogo'} <Icon name="next" />
           </button>
-          <button disabled={!!live} onClick={() => startNewGame()}>
+          <button disabled={!!live || isAdvancing} onClick={() => navigate('league-selection')}>
             <PlusCircle aria-hidden="true" /> Novo jogo <Icon name="next" />
+          </button>
+          <button disabled={!canLoad} onClick={startBrasileiraoGame}>
+            <Icon name="cup" /> Brasileirão Série A 2026 · Teste <Icon name="next" />
           </button>
           <button aria-expanded={showSaves} aria-controls={savesId} onClick={() => setShowSaves(!showSaves)}>
             <FolderOpen aria-hidden="true" /> Carregar save <Icon name="next" />
@@ -75,10 +81,10 @@ export function Menu() {
             </button>
           </div>
           {saves.length ? <ul className={styles.saves}>
-            {saves.slice(0, showSaves ? saves.length : 3).map(({ slot, team, season }) => <li key={slot}>
+            {saves.slice(0, showSaves ? saves.length : 3).map(({ slot, teamName, leagueName, season }) => <li key={slot}>
               <span className={styles.slot} aria-hidden="true">{slot || 'A'}</span>
-              <div><strong>{team.name}</strong><small><Icon name="calendar" size={15} /> Temporada {season} · Série {['A', 'B', 'C'][team.division - 1]}</small></div>
-              <button disabled={!canLoad} aria-label={`Carregar save ${slot ? `do slot ${slot}` : 'automático'} de ${team.name}`} onClick={() => loadGame(slot)}>
+              <div><strong>{teamName}</strong><small><Icon name="calendar" size={15} /> Temporada {season} · {leagueName}</small></div>
+              <button disabled={!canLoad} aria-label={`Carregar save ${slot ? `do slot ${slot}` : 'automático'} de ${teamName}`} onClick={() => loadGame(slot)}>
                 <Icon name="match" size={18} />
               </button>
             </li>)}
@@ -109,9 +115,9 @@ export function Menu() {
       </section>
     </div>
     <div className={styles.numbers} aria-label="Formato do campeonato">
-      <div><Icon name="squad" /><strong>60</strong><span>clubes</span></div>
-      <div><Icon name="cup" /><strong>3</strong><span>divisões</span></div>
-      <div><Icon name="calendar" /><strong>38</strong><span>rodadas por divisão</span></div>
+      <div><Icon name="squad" /><strong>{leagueCatalog.reduce((sum, league) => sum + league.participants, 0)}</strong><span>clubes</span></div>
+      <div><Icon name="cup" /><strong>{leagueCatalog.length}</strong><span>divisões</span></div>
+      <div><Icon name="calendar" /><strong>{new Set(leagueCatalog.map((league) => league.country)).size}</strong><span>países</span></div>
     </div>
     <footer className={styles.footer}><span>UM NOVO JEITO DE VIVER O FUTEBOL.</span><span>FootBR · Manager de Futebol</span></footer>
   </main>;

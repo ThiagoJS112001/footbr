@@ -8,6 +8,8 @@ import { Icon } from '../components/Icon';
 import { Brand } from '../components/Brand';
 import styles from '../App.module.css';
 import { clubProfile, profileInfo } from '../../engine/models/personality';
+import { countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
+import { worldLeagues } from '../../engine/career/world';
 
 const sortLabels = { strength: 'Força do elenco', reputation: 'Reputação', name: 'Nome do clube' };
 const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -19,15 +21,20 @@ export function ClubSelection({ league: primary }: { league: League }) {
   const [query, setQuery] = useState('');
   const extra = useGameStore((s) => s.extraLeague);
   const otherLeague = useGameStore((state) => state.otherLeague);
-  const divisions = [primary, otherLeague, extra].filter((item): item is League => !!item).sort((a, b) => a.teams[0].division - b.teams[0].division);
+  const additionalLeagues = useGameStore((state) => state.additionalLeagues);
+  const settings = useGameStore((state) => state.settings);
+  const divisions = otherLeague ? worldLeagues({ league: primary, otherLeague, extraLeague: extra, additionalLeagues, settings }) : [primary];
+  divisions.sort((a, b) => settings ? leagueCatalog.findIndex((entry) => entry.id === a.id) - leagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
   const league = divisions.find((item) => item.id === divisionId) ?? primary;
+  const country = countryOf(league.teams[0].countryId);
   const selectTeam = useGameStore((state) => state.selectTeam);
   const navigate = useGameStore((state) => state.navigate);
   const source = useGameStore((state) => state.source);
+  const isFileBase = source?.providers.includes('file');
   const error = useGameStore((state) => state.error);
   const term = normalize(query.trim());
   const clubs = league.teams
-    .filter((team) => normalize(`${team.name} ${team.city}`).includes(term))
+    .filter((team) => (!isFileBase || team.identity?.provider === 'file') && normalize(`${team.name} ${team.city}`).includes(term))
     .map((team) => ({ team, overall: averageOverall(team), profile: profileInfo[clubProfile(team)] }))
     .sort((a, b) => {
       if (sort === 'strength') return b.overall - a.overall;
@@ -35,19 +42,19 @@ export function ClubSelection({ league: primary }: { league: League }) {
       return a.team.name.localeCompare(b.team.name, 'pt-BR');
     });
   return <main className={styles.selection}>
-    <header className={styles.selectionTop}><Brand /><button className={styles.textButton} onClick={() => navigate('menu')}>← Voltar ao início</button></header>
+    <header className={styles.selectionTop}><Brand /><button className={styles.textButton} onClick={() => navigate(settings ? 'league-selection' : 'menu')}>{settings ? '← Selecionar ligas' : '← Voltar ao início'}</button></header>
     <div className={styles.selectionIntro}>
-      <span className={styles.eyebrow}>NOVO JOGO · ESCOLHA DO CLUBE</span>
+      <span className={styles.eyebrow}>{isFileBase ? 'BRASILEIRÃO SÉRIE A 2026 · TESTE' : 'NOVO JOGO · ESCOLHA DO CLUBE'}</span>
       <h1>Onde começa a sua história?</h1>
-      <p>Escolha uma liga, filtre os clubes e assuma o comando do seu time.</p>
+      <p>{isFileBase ? 'Assuma Bahia ou Flamengo com os elencos da planilha e os escudos ilustrativos.' : 'Escolha uma liga, filtre os clubes e assuma o comando do seu time.'}</p>
     </div>
     <div className={styles.selectionFilters}>
-      <div><Icon name="cup" /><label>Liga / Competição
+      {!isFileBase && <div><Icon name="cup" /><label>Liga / Competição
         <select value={league.id} onChange={(event) => setDivisionId(event.target.value)}>
-          {divisions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {divisions.map((item) => <option key={item.id} value={item.id}>{settings ? `${countryOf(item.teams[0].countryId).name} · ` : ''}{item.name}</option>)}
         </select>
-      </label></div>
-      <div><span aria-hidden="true">🇧🇷</span><span className={styles.selectionCountry}>País<strong>Brasil</strong></span></div>
+      </label></div>}
+      <div><span aria-hidden="true">{country.flag}</span><span className={styles.selectionCountry}>País<strong>{country.name}</strong></span></div>
       <div><ArrowDownUp aria-hidden="true" /><label>Ordenar por
         <select value={sort} onChange={(event) => setSort(event.target.value as keyof typeof sortLabels)}>
           <option value="strength">{sortLabels.strength}</option>
@@ -60,11 +67,11 @@ export function ClubSelection({ league: primary }: { league: League }) {
       </label>
       <output>{clubs.length} {clubs.length === 1 ? 'clube' : 'clubes'} · 1 competição</output>
     </div>
-    <nav className={styles.selectionDivisions} aria-label="Divisões">
+    {!settings && !isFileBase && <nav className={styles.selectionDivisions} aria-label="Divisões">
       {divisions.map((item) => <button key={item.id} aria-pressed={league.id === item.id} onClick={() => setDivisionId(item.id)}>
         Série {series[item.teams[0].division - 1]}
       </button>)}
-    </nav>
+    </nav>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <div className={styles.selectionLegend}><h2>{league.name}</h2><span>Ordem por {sortLabels[sort].toLocaleLowerCase('pt-BR')}</span></div>
     {!clubs.length && <p className={styles.selectionEmpty}>Nenhum clube encontrado.</p>}
@@ -74,7 +81,7 @@ export function ClubSelection({ league: primary }: { league: League }) {
           <ClubBadge name={team.name} image={team.identity?.facts.image} size="large" />
           <div>
             <h3>{team.name}</h3>
-            <p className={styles.muted}>{team.city} · Série {series[team.division - 1]}</p>
+            <p className={styles.muted}>{team.city} · {settings ? league.name : `Série ${series[team.division - 1]}`}</p>
             <span className={styles.traitBadge} title={profile.description}>{profile.label}</span>
           </div>
           <span className={styles.overallNumber}>{overall.toFixed(1)}<small>FORÇA MÉDIA</small></span>
@@ -82,6 +89,6 @@ export function ClubSelection({ league: primary }: { league: League }) {
         <div className={styles.clubCardBottom}><span>Reputação <strong>{team.reputation}<small> / 100</small></strong></span><span className={styles.chooseClub}>Assumir clube <Icon name="arrow" /></span></div>
       </button>)}
     </div>
-    <p className={styles.selectionFootnote}>{source ? `${source.importedClubs} clubes importados · ${source.fictionalClubs} clubes fictícios complementares. Atributos, finanças e contratos são simulação. Base independente: atualizações da API não alteram esta carreira.` : 'Todos os clubes e jogadores são fictícios. Uma temporada, infinitas possibilidades.'}</p>
+    <p className={styles.selectionFootnote}>{source ? `${source.importedClubs} clubes importados · ${source.fictionalClubs} clubes fictícios complementares. Atributos, finanças e contratos são simulação.${isFileBase ? '' : ' Base independente: atualizações da API não alteram esta carreira.'}` : 'Todos os clubes e jogadores são fictícios. Uma temporada, infinitas possibilidades.'}</p>
   </main>;
 }

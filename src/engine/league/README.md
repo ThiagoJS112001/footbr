@@ -32,12 +32,11 @@ usa comparação par a par para empates múltiplos. `position`, `qualified` e
 clubes, as zonas dependem das regras da liga. A camada `career` cria duas
 divisões, com quatro acessos e quatro rebaixamentos na virada da temporada.
 
-`autoPickLineup(team)` resolve a atribuição ótima dos atletas às posições da
-formação, incluindo posições secundárias com desconto de 10%. A posição ocupada
-é enviada ao motor em `lineup.positions`. Lesionados e suspensos ficam fora dos
-titulares e do banco. Formações suportadas têm três ou quatro linhas, de um a
-cinco defensores/meias, até quatro atacantes e, quando houver, até quatro meias
-avançados. A soma deve ser dez, além do goleiro.
+`autoPickLineup(team)` usa a força efetiva para associar atletas às funções da
+formação. Prioriza posições naturais e compatíveis e escolhe um goleiro de
+emergência se os especialistas estiverem indisponíveis. A escalação manual
+aceita qualquer atleta elegível em qualquer função, registrada em
+`lineup.positions`. Cada formação tem dez vagas de linha e uma no gol.
 
 `autoPickLineup(team, preferred)` preserva os titulares elegíveis da escalação
 anterior e repõe os desfalques. `validateLineup` valida uma escalação manual.
@@ -49,7 +48,7 @@ regras do avanço direto. Resultados incompletos não podem confirmar a rodada.
 eventos, inclusive substituições e saídas por lesão/expulsão. A artilharia guarda
 o nome no evento do gol e mantém o clube de origem após transferências.
 
-Sem onze jogadores elegíveis nas posições necessárias, `autoPickLineup` lança
+Com menos de onze jogadores elegíveis, `autoPickLineup` lança
 `LineupUnavailableError`. O campeonato registra W.O. de 3–0 para o adversário;
 se ambos não puderem jogar, registra 0–0. Esses resultados valem para a tabela,
 mas não geram eventos de gol nem crédito para artilheiros.

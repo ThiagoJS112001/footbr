@@ -4,6 +4,7 @@ import { careerOf, useGameStore } from './store/gameStore';
 import { Layout } from './components/Layout';
 import { Menu } from './screens/Menu';
 import { ClubSelection } from './screens/ClubSelection';
+import { LeagueSelection } from './screens/LeagueSelection';
 import { Dashboard } from './screens/Dashboard';
 import { Squad } from './screens/Squad';
 import { Standings } from './screens/Standings';
@@ -51,6 +52,7 @@ export function App() {
       {screen === 'base-editor' ? <BaseEditor /> : <DataImport />}
     </Suspense>;
   }
+  if (screen === 'league-selection') return <LeagueSelection />;
   if (screen === 'menu' || !league) return <Menu />;
   const team = league.teams.find((candidate) => candidate.id === selectedTeamId);
   if (screen === 'club-selection' || !team) return <ClubSelection league={league} />;

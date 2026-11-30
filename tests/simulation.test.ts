@@ -101,9 +101,6 @@ describe('simulação de partida', () => {
         if (event.type === 'substitution') {
           expect(active.has(event.playerOutId)).toBe(false);
           expect(active.has(event.playerInId)).toBe(false);
-          const squad = event.teamId === home.id ? home.squad : away.squad;
-          expect(squad.find((player) => player.id === event.playerInId)!.primaryPosition)
-            .toBe(squad.find((player) => player.id === event.playerOutId)!.primaryPosition);
           active.add(event.playerInId);
         } else {
           expect(active.has(event.playerId)).toBe(true);

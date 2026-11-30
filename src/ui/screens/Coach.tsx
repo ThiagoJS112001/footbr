@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { countryOf } from '../../engine/career/leagueCatalog';
 import { careerWeek, coachBetFixtures, coachOf, coachSuspended, jobRequirements, minimumIntegrity, offeredSalary, openCoachVacancies } from '../../engine/career/coach';
 import { availableJobs, createBoard } from '../../engine/career/board';
 import { worldLeagues, worldTeams } from '../../engine/career/world';
@@ -87,7 +88,7 @@ export function CoachScreen() {
         const requirements = jobRequirements(team);
         return <article key={team.id} className={views.careerCard}>
           <ClubBadge name={team.name} image={team.identity?.facts.image} /><h3>{team.name}</h3>
-          <p>Divisão {team.division} · {row.position}º lugar · Meta até {createBoard(team, league).targetPosition}º</p>
+          <p>{team.countryId ? `${countryOf(team.countryId).name} · ${league.name}` : `Divisão ${team.division}`} · {row.position}º lugar · Meta até {createBoard(team, league).targetPosition}º</p>
           <p>Salário de {currency(offeredSalary(team))} por semana</p>
           <p className={styles.muted}>Reputação e integridade de referência: {requirements.reputation} e {requirements.integrity}</p>
           <button className={styles.primaryButton} aria-label={`Assumir ${team.name}`} onClick={() => state.acceptJob(team.id)}>Aceitar proposta</button>

@@ -1,0 +1,10 @@
+.toolbar, .footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-block: 20px; }
+.toolbar output, .footer p { color: var(--muted); font-size: .88rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 14px; }
+.country { min-width: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 10px 14px 14px; }
+.country legend { padding-inline: 7px; font-weight: 700; }
+.league { display: flex; gap: 10px; align-items: center; padding: 9px 4px; cursor: pointer; }
+.league + .league { border-top: 1px solid var(--line); }
+.league input { width: 18px; height: 18px; accent-color: var(--accent); }
+.league small { display: block; margin-top: 3px; color: var(--muted); }
+.footer { justify-content: flex-end; }

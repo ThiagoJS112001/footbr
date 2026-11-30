@@ -8,7 +8,7 @@ export const traitInfo: Record<PlayerTrait, { label: string; description: string
   speedster: { label: 'Velocista', description: 'Mais força no ataque, sobretudo em postura defensiva para explorar transições; participa menos da construção.' },
   playmaker: { label: 'Armador', description: 'Reforça o meio e a criação; oferece menos proteção defensiva.' },
   finisher: { label: 'Finalizador', description: 'Ganha 4 pontos de finalização nos chutes; contribui menos no meio-campo.' },
-  versatile: { label: 'Polivalente', description: 'Mantém 98% da força na posição secundária, em vez de 90%; perde 2% na posição principal.' },
+  versatile: { label: 'Polivalente', description: 'Tem preferência na escalação automática quando a posição secundária é compatível.' },
   leader: { label: 'Líder', description: 'Reduz pela metade o efeito da moral abaixo de 70 nos companheiros; contribui 2% menos no ataque. O efeito não acumula.' },
 };
 export const profileInfo: Record<ClubProfile, { label: string; description: string }> = {

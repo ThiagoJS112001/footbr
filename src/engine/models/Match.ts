@@ -41,6 +41,7 @@ export type MatchEvent = MatchEventBase & (
 );
 
 export interface Match {
+  goalkeeping?: { playerId: string; minutes: number; conceded: number; saves?: number }[];
   commentary?: { minute: number; teamId: string; playerId?: string; playerName?: string; keeperId?: string; kind: 'save' | 'miss' | 'chance' | 'pressure'; text: string }[];
   managedCoach?: { teamId: string; name: string };
   id: string;

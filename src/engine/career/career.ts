@@ -16,8 +16,11 @@ import { advanceAcademies, createAcademy } from './academy';
 import { prepareAiSponsors, settleSponsors, sponsorWeekly } from './sponsors';
 import { coachSeasonEnd } from './coach';
 import { createBoard } from './board';
-import { allCups, createContinentalCups, createCup, createStateCups, resolveBackgroundCup } from './cup';
+import { allCups, createContinentalCups, createCup, createInternationalCups, createStateCups, resolveBackgroundCup } from './cup';
 import { agePrestige, completeSeasonAwards, finalizeLeagueAwards, prestigeOf, retainedPrestige } from './awards';
+import type { CareerSettings } from './leagueCatalog';
+import { careerDate, countryOf, fixtureCount, leagueDefinition } from './leagueCatalog';
+import { renewConfiguredLeagues } from './international';
 
 export interface FinanceEntry {
   teamId?: string;
@@ -41,6 +44,8 @@ export interface SeasonSummary {
   relegated: string[];
 }
 export interface Career {
+  settings?: CareerSettings;
+  additionalLeagues?: League[];
   source?: CareerSource;
   systems: CareerSystems;
   league: League;
@@ -58,6 +63,10 @@ export interface Career {
 
 export const seasonSeed = (career: Pick<Career, 'seed' | 'season'>) => (career.seed ^ Math.imul(career.season - 1, 0x9e3779b9)) >>> 0;
 export const isWindowOpen = (round: number) => round <= 4 || (round >= 20 && round <= 23);
+export const transferRound = (career: Career, round: number) => career.settings ? Math.floor(career.settings.day / 7) + 1 : round;
+export function tradeOpen(career: Career, round: number, buyer = career.league.teams.find((team) => team.id === career.selectedTeamId)) {
+  return career.settings ? !!leagueDefinition(buyer?.leagueId)?.transferMonths.includes(careerDate(career.settings, career.season, career.settings.day).getUTCMonth() + 1) : isWindowOpen(round);
+}
 export const payroll = (team: Team) => team.squad.reduce((sum, p) => sum + (p.contract?.salary ?? 0), 0);
 export const playerValue = (player: Player) => Math.round(10000 * (player.overall / 10) ** 3
   * (player.age <= 23 ? 1.3 : Math.max(0.3, 1.15 - (player.age - 24) * 0.07)) * (1 + prestigeOf(player)) / 1000) * 1000;
@@ -100,30 +109,40 @@ export function addFinance(career: Career, teamId: string, round: number, descri
 
 /** Receitas e despesas aplicadas uma única vez, ao confirmar uma rodada completa. */
 export function settleRound(career: Career, round: number): Career {
-  let next = career;
-  for (const league of worldLeagues(career)) {
-    for (const team of league.teams) {
+  return worldLeagues(career).reduce((next, league) => settleLeagueRound(next, league, round), career);
+}
+
+export function settleLeagueRound(career: Career, league: League, round: number): Career {
+  const entries: FinanceEntry[] = [];
+  const prize = leagueDefinition(league.competitionId)?.prize;
+  const teams = league.teams.map((team) => {
+      let balance = team.budget;
+      const record = (description: string, amount: number) => {
+        balance += amount;
+        if (team.id === career.selectedTeamId) entries.push({ teamId: team.id, season: career.season, round, description, amount, balance });
+      };
       const match = league.schedule.find((r) => r.round === round)?.matches.find((m) => m.homeTeamId === team.id);
       const position = league.standings.find((r) => r.teamId === team.id)!.position;
       const attendance = Math.round(team.stadium.capacity * Math.max(.35, Math.min(1, (.45 + team.reputation / 200 + (10 - position) * .008) * (match ? derbyAttendance(career, team, match.awayTeamId) : 1))));
-      if (match && !match.forfeitTeamIds?.length) next = addFinance(next, team.id, round, `Bilheteria líquida · ${attendance.toLocaleString('pt-BR')} torcedores`, Math.round(attendance * team.stadium.ticketPrice * config.netGateShare));
-      next = addFinance(next, team.id, round, 'Patrocínio semanal', Math.round(sponsorWeekly(career, team, round)));
-      next = addFinance(next, team.id, round, 'Salários · 1/4 da folha mensal', -Math.round(payroll(team) / 4));
-      next = addFinance(next, team.id, round, 'Manutenção do estádio', -Math.round(team.stadium.capacity * config.stadiumCostPerSeat));
-      if (team.budget < 0) next = addFinance(next, team.id, round, 'Juros da dívida · 1%', -Math.ceil(Math.abs(team.budget) * config.weeklyDebtInterest));
+      if (match && !match.forfeitTeamIds?.length) record(`Bilheteria líquida · ${attendance.toLocaleString('pt-BR')} torcedores`, Math.round(attendance * team.stadium.ticketPrice * config.netGateShare));
+      record('Patrocínio semanal', Math.round(sponsorWeekly(career, team, round)));
+      record('Salários · 1/4 da folha mensal', -Math.round(payroll(team) / 4));
+      record('Manutenção do estádio', -Math.round(team.stadium.capacity * config.stadiumCostPerSeat));
+      if (team.budget < 0) record('Juros da dívida · 1%', -Math.ceil(Math.abs(team.budget) * config.weeklyDebtInterest));
       if (round === league.schedule.length) {
-        next = addFinance(next, team.id, round, `Premiação · ${position}º lugar`, Math.round((league.teams.length - position + 1) * 150000 / team.division));
+        record(`Premiação · ${position}º lugar`, Math.round((league.teams.length - position + 1) * (prize ?? 150000 / team.division)));
       }
-    }
-  }
-  for (const league of worldLeagues(next)) if (round === league.schedule.length) next = finalizeLeagueAwards(next, league);
-  return next;
+      return { ...team, budget: balance };
+  });
+  const next = { ...changeTeams(career, teams), finances: entries.length ? [...career.finances, ...entries] : career.finances };
+  return round === league.schedule.length ? finalizeLeagueAwards(next, league) : next;
 }
 
 /** Proposta e contrato são validados juntos; nenhuma movimentação parcial de dinheiro. */
 export function buyPlayer(career: Career, playerId: string, offer: number, salary: number, years: number, round: number): Career {
   requireManagedClub(career);
-  if (!isWindowOpen(round)) throw new Error('Janela fechada. Negocie nas rodadas 1–4 ou 20–23.');
+  round = transferRound(career, round);
+  if (!tradeOpen(career, round)) throw new Error('A janela de contratações está fechada.');
   if (![offer, salary, years].every(Number.isSafeInteger) || offer < 0 || offer > 1e12 || salary < 100 || salary > 1e10 || years < 1 || years > 5) throw new Error('Informe valores válidos e contrato de 1 a 5 anos.');
   const teams = worldTeams(career);
   const buyer = teams.find((t) => t.id === career.selectedTeamId)!;
@@ -138,6 +157,7 @@ export function buyPlayer(career: Career, playerId: string, offer: number, salar
   if (offer < ask) throw new Error(`Contraproposta do clube: R$ ${ask.toLocaleString('pt-BR')}.`);
   const wantedSalary = signingInterest(player, buyer, seller).salary;
   if (salary < wantedSalary) throw new Error(`O jogador pede salário de R$ ${wantedSalary.toLocaleString('pt-BR')} por mês.`);
+  if (career.settings && spendingRoom(buyer) < offer + salary * config.salaryReserveMonths) throw new Error('A contratação precisa preservar a reserva salarial.');
   const signed = { ...player, currentTeamId: buyer.id, contract: { salary, yearsRemaining: years } };
   let next = changeTeams(career, [
     { ...buyer, squad: [...buyer.squad, signed] },
@@ -151,7 +171,8 @@ export function buyPlayer(career: Career, playerId: string, offer: number, salar
 
 export function sellPlayer(career: Career, playerId: string, round: number): Career {
   requireManagedClub(career);
-  if (!isWindowOpen(round)) throw new Error('Janela fechada. Negocie nas rodadas 1–4 ou 20–23.');
+  round = transferRound(career, round);
+  if (!tradeOpen(career, round)) throw new Error('A janela de contratações está fechada.');
   const seller = career.league.teams.find((t) => t.id === career.selectedTeamId)!;
   const player = seller.squad.find((p) => p.id === playerId);
   if (!player) throw new Error('Jogador fora do seu elenco.');
@@ -159,7 +180,7 @@ export function sellPlayer(career: Career, playerId: string, round: number): Car
   if (!canSell(seller, player)) throw new Error('Mantenha pelo menos 18 jogadores e cobertura para sua formação.');
   const price = Math.round(player.marketValue * 0.85 / 1000) * 1000;
   const buyer = worldTeams(career)
-    .filter((t) => t.id !== seller.id && spendingRoom(t) >= price + (player.contract?.salary ?? 1000) * config.salaryReserveMonths && rosterSize(career, t.id) < 35)
+    .filter((t) => t.id !== seller.id && tradeOpen(career, round, t) && spendingRoom(t) >= price + (player.contract?.salary ?? 1000) * config.salaryReserveMonths && rosterSize(career, t.id) < 35)
     .sort((a, b) => a.squad.filter((p) => p.primaryPosition === player.primaryPosition).length - b.squad.filter((p) => p.primaryPosition === player.primaryPosition).length || b.budget - a.budget)[0];
   if (!buyer) throw new Error('Nenhum clube tem orçamento para essa compra agora.');
   let next = changeTeams(career, [
@@ -182,7 +203,8 @@ export function nextSeason(career: Career, whileUnemployed = false): Career {
   career = archiveSeason(settleSponsors(career));
   const sponsorTrustLoss = Math.max(0, beforeSponsorReview - career.systems.board.confidence);
   career = returnLoans(career);
-  const divisions = worldLeagues(career).sort((a, b) => a.teams[0].division - b.teams[0].division);
+  const divisions = worldLeagues(career).filter((league) => !career.settings || league.teams[0].countryId === career.league.teams[0].countryId)
+    .sort((a, b) => a.teams[0].division - b.teams[0].division);
   const movement = new Map<string, number>();
   for (const [index, division] of divisions.entries()) {
     if (index > 0) for (const row of division.standings.slice(0, 4)) movement.set(row.teamId, -1);
@@ -190,8 +212,11 @@ export function nextSeason(career: Career, whileUnemployed = false): Career {
   }
   const allTeams = worldTeams(career);
   const boundary = Math.min(career.league.teams[0].division, divisions.length - 1);
-  const promotedIds = divisions[boundary].standings.slice(0, 4).map((r) => r.teamId);
-  const relegatedIds = divisions[boundary - 1].standings.slice(-4).map((r) => r.teamId);
+  const upper = divisions[boundary - 1];
+  const lower = divisions[boundary];
+  const movementCount = career.settings ? Math.min(upper?.rules.relegationSpots ?? 0, lower?.rules.promotionSpots ?? 0) : 4;
+  const promotedIds = movementCount ? lower.standings.slice(0, movementCount).map((r) => r.teamId) : [];
+  const relegatedIds = movementCount ? upper.standings.slice(-movementCount).map((r) => r.teamId) : [];
   const names = (ids: string[]) => ids.map((id) => allTeams.find((t) => t.id === id)!.name);
   const row = career.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
   const top = getTopScorers(career.league)[0];
@@ -203,10 +228,16 @@ export function nextSeason(career: Career, whileUnemployed = false): Career {
   const rng = createRng(seed);
   const released: Player[] = [];
   const news: string[] = [];
+  const minutes = new Map<string, number>();
+  for (const record of career.systems.playerHistory) if (record.season === career.season) minutes.set(record.playerId, (minutes.get(record.playerId) ?? 0) + record.minutes);
+  const performanceByClub = new Map(career.settings ? worldLeagues(career).flatMap((league) => {
+    const ranks = new Map([...league.teams].sort((a, b) => b.reputation - a.reputation || a.id.localeCompare(b.id)).map((team, index) => [team.id, index + 1]));
+    return league.standings.map((standing) => [standing.teamId, (ranks.get(standing.teamId)! - standing.position) / league.teams.length] as const);
+  }) : []);
   const updated = allTeams.map((team) => {
     const squad = team.squad.flatMap((player): Player[] => {
       if (player.age >= 37) { if (team.id === career.selectedTeamId) news.push(`${player.name} se aposentou.`); return []; }
-      const played = career.systems.playerHistory.filter((r) => r.season === career.season && r.playerId === player.id).reduce((s, r) => s + r.minutes, 0);
+      const played = minutes.get(player.id) ?? 0;
       const potential = player.potential ?? Math.max(player.overall, Math.min(94, player.overall + (player.age < 24 ? 12 : 3)));
       const gain = player.age < 24 ? randomInt(rng, 0, played >= 900 ? 3 : 1) : player.age >= 30 ? -randomInt(rng, 1, 2) : randomInt(rng, -1, 1);
       const change = Math.min(gain, Math.max(0, potential - player.overall));
@@ -226,36 +257,48 @@ export function nextSeason(career: Career, whileUnemployed = false): Career {
     const academy = generateTeam(randomInt(rng, 0, 0xffff_ffff), Math.max(5, team.reputation - 25));
     const desired = new Map(academy.squad.map((p) => [p.primaryPosition, academy.squad.filter((q) => q.primaryPosition === p.primaryPosition).length]));
     const required = formationSlots(team.defaultTactic.formation);
+    const nationality = team.countryId ? countryOf(team.countryId).name : undefined;
     let youthIndex = 0;
     for (const [position, defaultCount] of desired) {
       const count = team.id === career.selectedTeamId ? Math.min(defaultCount, Math.max(1, required.filter((slot) => slot === position).length)) : defaultCount;
       while (squad.filter((p) => p.primaryPosition === position).length < count) {
         const options = academy.squad.filter((p) => p.primaryPosition === position);
         const youth = options[squad.filter((p) => p.primaryPosition === position).length % options.length];
-        squad.push({ ...youth, id: `${team.id}-youth-${career.season + 1}-${++youthIndex}`, age: 18, currentTeamId: team.id, contract: { salary: Math.round(youth.contract!.salary * 0.6), yearsRemaining: 3 } });
+        squad.push({ ...youth, nationality: nationality ?? youth.nationality, id: `${team.id}-youth-${career.season + 1}-${++youthIndex}`, age: 18, currentTeamId: team.id, contract: { salary: Math.round(youth.contract!.salary * 0.6), yearsRemaining: 3 } });
       }
     }
     while (squad.length < 18) {
       const youth = academy.squad[youthIndex % academy.squad.length];
-      squad.push({ ...youth, id: `${team.id}-youth-${career.season + 1}-${++youthIndex}`, age: 18, currentTeamId: team.id, potential: Math.min(90, youth.overall + 8), contract: { salary: Math.round(youth.contract!.salary * .6), yearsRemaining: 3 } });
+      squad.push({ ...youth, nationality: nationality ?? youth.nationality, id: `${team.id}-youth-${career.season + 1}-${++youthIndex}`, age: 18, currentTeamId: team.id, potential: Math.min(90, youth.overall + 8), contract: { salary: Math.round(youth.contract!.salary * .6), yearsRemaining: 3 } });
     }
-    return { ...team, squad, payroll: payroll({ ...team, squad }), reputation: Math.max(1, Math.min(99, team.reputation + (team.id === career.selectedTeamId ? row.position <= 4 ? 3 : row.position > 16 ? -3 : 0 : 0))) };
+    const relative = performanceByClub.get(team.id);
+    const change = career.settings ? Math.round((relative ?? 0) * 5) : team.id === career.selectedTeamId ? row.position <= 4 ? 3 : row.position > 16 ? -3 : 0 : 0;
+    const background = career.settings && relative === undefined;
+    const definition = background ? leagueDefinition(team.leagueId) : undefined;
+    const weekly = definition ? sponsorWeekly(career, team) + team.stadium.capacity * .65 * team.stadium.ticketPrice * config.netGateShare / 2
+      - team.payroll / 4 - team.stadium.capacity * config.stadiumCostPerSeat : 0;
+    return { ...team, squad, payroll: payroll({ ...team, squad }),
+      budget: team.budget + (definition ? Math.round(weekly * fixtureCount(definition) * 2 / definition.participants) : 0),
+      reputation: Math.max(1, Math.min(99, team.reputation + change)) };
   });
-  const leagues = divisions.map((division, index) => prepareLeague(division,
-    updated.filter((team) => team.division + (movement.get(team.id) ?? 0) === index + 1), index + 1, seed, divisions.length));
+  const leagues = career.settings ? renewConfiguredLeagues(career, updated, seed) : divisions.map((division, index) => {
+    const renewed = prepareLeague(division,
+      updated.filter((team) => team.division + (movement.get(team.id) ?? 0) === index + 1), index + 1, seed, divisions.length);
+    return index === 0 && career.source?.providers.includes('file') ? { ...renewed, name: division.name } : renewed;
+  });
   const own = leagues.find((l) => l.teams.some((t) => t.id === career.selectedTeamId))!;
   const ownClub = own.teams.find((t) => t.id === career.selectedTeamId)!;
   const board = createBoard(ownClub, own);
   const newcomers = generateTeam(randomInt(rng, 0, 0xffff_ffff), 25).squad.slice(0, 10).map((p, i) => ({ ...p, id: `free-${seed}-season-${career.season + 1}-${i}`, currentTeamId: null, contract: null }));
   const remainingFree = career.freeAgents.filter((p) => p.age < 36).map((p) => ({ ...agePrestige(p, career.season, performance), age: p.age + 1, fitness: 100, injury: null, discipline: { yellowCards: 0, suspendedMatches: 0 } }));
-  const next: Career = { ...career, ...arrangeDivisions(leagues, own), season: career.season + 1, lineup: null,
+  const next: Career = { ...career, ...arrangeDivisions(leagues, own), settings: career.settings && { ...career.settings, day: 0 }, season: career.season + 1, lineup: null,
     finances: [...career.finances, { teamId: ownClub.id, season: career.season + 1, round: 0, description: 'Saldo inicial da temporada', amount: 0, balance: ownClub.budget }],
     history: whileUnemployed ? career.history : [...career.history, summary], freeAgents: [...remainingFree, ...released, ...newcomers], news: [`Temporada ${career.season + 1}: elenco atualizado e calendário pronto.`, ...news].slice(0, 20),
     systems: { ...career.systems, awardsContext: undefined, lastSummary: null, marketRound: 0, renewals: [], academies: [], youthReports: [], offers: career.systems.offers.map((o) => o.status === 'pending' ? { ...o, status: 'expired' } : o),
       academy: createAcademy(ownClub, seed, career.season + 1),
       board: whileUnemployed ? { ...board, status: 'dismissed' } : { ...board, confidence: board.confidence - sponsorTrustLoss },
-      cup: createCup(leagues.flatMap((league) => league.teams), seed, career.season + 1),
+      ...(career.settings ? createInternationalCups(career, seed, career.season + 1, career) : { cup: createCup(leagues.flatMap((league) => league.teams), seed, career.season + 1),
       stateCups: career.extraLeague ? createStateCups(allTeams, seed) : undefined,
-      continentalCups: career.extraLeague ? createContinentalCups(divisions[0].standings.map((row) => row.teamId), career.systems.cup.championId, seed) : undefined } };
+      continentalCups: career.extraLeague ? createContinentalCups(divisions[0].standings.map((row) => row.teamId), career.systems.cup.championId, seed) : undefined }) } };
   return resolveBackgroundCup(prepareAiSponsors(advanceAcademies(career, coachSeasonEnd(career, next))), whileUnemployed);
 }

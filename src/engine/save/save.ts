@@ -1,8 +1,8 @@
-import { cupGuests, dueCupRound, managedCup } from '../career/cup';
+import { allCups, cupDay, cupGuests, dueCupRound, managedCup } from '../career/cup';
 import type { Cup } from '../career/types';
-import { worldLeagues, worldTeams } from '../career/world';
+import { allWorldLeagues, arrangeDivisions, worldLeagues, worldTeams } from '../career/world';
 import type { Career } from '../career/career';
-import type { PlayingStyle } from '../models/Tactic';
+import type { Formation, PlayingStyle } from '../models/Tactic';
 import { calculateStandings, generateSchedule } from '../league';
 import { autoPickLineup, formationSlots, formations, LineupUnavailableError, maxReserves, selectReserves, validateLineup } from '../league/lineup';
 import type { Lineup } from '../models';
@@ -10,15 +10,22 @@ import type { Competition } from '../career/progression';
 import { createSystems } from '../career/bootstrap';
 import { careerConfig } from '../career/config';
 import { initialRivalries } from '../career/stories';
+import { catalogImageUrl } from '../../data/catalog';
 import { awardConfig, sponsorAwardKinds } from '../career/awardTypes';
 import type { AwardCampaign, AwardSelection } from '../career/awardTypes';
+import { competitionSchedule, configuredRules } from '../career/international';
+import { countries, defaultStartDate, leagueCatalog, leagueDefinition, seasonDays } from '../career/leagueCatalog';
+import { careerWeek } from '../career/coach';
 
 export type MatchCommand = { minute: number } & (
-  { type: 'style'; style: PlayingStyle } | { type: 'substitution'; outId: string; inId: string }
+  { type: 'style'; style: PlayingStyle }
+  | { type: 'substitution'; outId: string; inId: string; freePositioning?: true }
+  | { type: 'formation'; formation: Formation }
+  | { type: 'position'; playerId: string; slot: number }
 );
 export interface SaveData {
   career: Career;
-  progress: { minute: number; commands: MatchCommand[]; competition?: Competition; lineups?: Record<string, Lineup>; engineVersion?: 1 | 2 } | null;
+  progress: { minute: number; commands: MatchCommand[]; competition?: Competition; lineups?: Record<string, Lineup>; engineVersion?: 1 | 2 | 3 } | null;
   lastRound: number | null;
   lastCompetition?: Competition;
   lastCupRound?: number | null;
@@ -42,14 +49,10 @@ const tactic = shape({ formation: oneOf(...formations), style: oneOf('defensive'
 const lineup = shape({ starterIds: list(text, 11), substituteIds: list(text, 35), tactic,
   positions: (v) => v === undefined || object(v) && Object.entries(v).every(([id, p]) => text(id) && position(p)) });
 const attributes = shape(Object.fromEntries(['attack', 'midfield', 'defense', 'goalkeeping', 'speed', 'passing', 'finishing', 'stamina'].map((key) => [key, range(1, 99)])));
-const imageUrl: Check = (v) => {
-  if (!text(v)) return false;
-  if (/^\/api\/media\/[a-f0-9-]+$/.test(v as string)) return true;
-  try { const url = new URL(v as string); return url.protocol === 'https:' && url.hostname === 'media.api-sports.io'; } catch { return false; }
-};
+const imageUrl: Check = (v) => typeof v === 'string' && text(v) && catalogImageUrl(v) !== null;
 const importedImage: Check = (v) => shape({ sourceUrl: nullable(imageUrl), displayUrl: nullable(imageUrl), license: nullable(text) })(v)
   && object(v) && (v.displayUrl === null || typeof v.license === 'string' && v.license.trim().length >= 5);
-const provider = oneOf('api-football', 'demo');
+const provider = oneOf('api-football', 'demo', 'file');
 const simulationConfig = shape({ minOverall: range(1, 95), maxOverall: range(1, 95), potentialBonus: range(0, 30), fitness: range(1, 100), morale: range(0, 100), unknownAge: range(16, 50) });
 const identity = (facts: Check) => optional(shape({ catalogId: text, provider, facts, observedAt: text, simulatedFields: list(text, 20) }));
 const playerIdentity = identity(shape({ externalId: range(0, 1e12), name: text, age: nullable(range(0, 200)), birthDate: nullable(text), nationality: nullable(text), position: nullable(text), number: nullable(range(0, 10000)), image: importedImage }));
@@ -61,7 +64,8 @@ const player = shape({ id: text, name: text, age: range(16, 60), nationality: te
     redSuspension: optional(shape({ games: range(2, 5), teamId: text, fined: bool })) }), contract: nullable(shape({ salary: range(0, 1e10), yearsRemaining: range(1, 5) })),
   marketValue: range(0, 1e12), marketPrestige: optional(shape({ season: range(1, 1000), rate: bounded(0, awardConfig.maxPrestige) })),
   currentTeamId: nullable(text), potential: optional(range(1, 99)), identity: playerIdentity });
-const team = shape({ id: text, name: text, city: text, division: oneOf(1, 2, 3), squad: list(player, 60), budget: number, payroll: number, reputation: range(0, 100),
+const country = oneOf(...Object.keys(countries));
+const team = shape({ id: text, name: text, city: text, division: oneOf(1, 2, 3), squad: list(player, 60), budget: number, payroll: number, reputation: range(0, 100), countryId: optional(country), leagueId: optional(text),
   profile: optional(oneOf('academy', 'traditional', 'community')),
   stadium: shape({ capacity: range(1, 1000000), ticketPrice: range(0, 100000) }), defaultTactic: tactic, identity: clubIdentity });
 const event: Check = (v) => object(v) && range(0, 90)(v.minute) && text(v.teamId) && (
@@ -71,6 +75,7 @@ const event: Check = (v) => object(v) && range(0, 90)(v.minute) && text(v.teamId
   || v.type === 'substitution' && text(v.playerOutId) && text(v.playerInId));
 const stats = shape({ possession: number, shots: range(0, 1000), shotsOnTarget: range(0, 1000), corners: range(0, 1000), xG: number });
 const match = shape({ id: text, homeTeamId: text, awayTeamId: text, status: oneOf('scheduled', 'finished'), homeLineup: nullable(lineup), awayLineup: nullable(lineup),
+  goalkeeping: optional(list(shape({ playerId: text, minutes: range(0, 90), conceded: range(0, 90), saves: optional(range(0, 90)) }), 32)),
   commentary: optional(list(shape({ minute: range(1, 90), teamId: text, playerId: optional(text), playerName: optional(text), keeperId: optional(text), kind: oneOf('save', 'miss', 'chance', 'pressure'), text }), 300)),
   managedCoach: optional(shape({ teamId: text, name: text })),
   score: nullable(shape({ home: range(0, 1000), away: range(0, 1000) })), events: list(event, 1000), statistics: nullable(shape({ home: stats, away: stats })),
@@ -78,21 +83,24 @@ const match = shape({ id: text, homeTeamId: text, awayTeamId: text, status: oneO
   styleChanges: optional(list(shape({ minute: range(0, 89), teamId: text, style: oneOf('defensive', 'balanced', 'attacking') }), 1000)) });
 const standing = shape({ teamId: text, played: integer, wins: integer, draws: integer, losses: integer, goalsFor: integer, goalsAgainst: integer, goalDifference: integer,
   points: integer, position: integer, qualified: bool, relegated: bool });
-const league = shape({ id: text, name: text, teams: list(team, 40), schedule: list(shape({ round: range(1, 100), matches: list(match, 20) }), 100), standings: list(standing, 40),
-  rules: shape({ promotionSpots: range(0, 4), qualificationSpots: range(0, 4), relegationSpots: range(0, 4) }) });
+const league = shape({ id: text, name: text, competitionId: optional(text), teams: list(team, 40), schedule: list(shape({ round: range(1, 100), day: optional(range(0, seasonDays - 1)), matches: list(match, 20) }), 100), standings: list(standing, 40),
+  rules: shape({ promotionSpots: range(0, 4), qualificationSpots: range(0, 4), relegationSpots: range(0, 4), tiebreaks: optional(list(oneOf('wins', 'goalDifference', 'goalsFor'), 3)) }) });
 const command: Check = (v) => object(v) && range(0, 89)(v.minute) && (v.type === 'style' && oneOf('defensive', 'balanced', 'attacking')(v.style)
-  || v.type === 'substitution' && text(v.outId) && text(v.inId));
+  || v.type === 'substitution' && text(v.outId) && text(v.inId) && (v.freePositioning === undefined || v.freePositioning === true)
+  || v.type === 'formation' && oneOf(...formations)(v.formation) || v.type === 'position' && text(v.playerId) && range(0, 10)(v.slot));
 const career = shape({ league, otherLeague: league, extraLeague: optional(league), selectedTeamId: text, seed: range(0, 0xffff_ffff), season: range(1, 1000), lineup: nullable(lineup),
+  additionalLeagues: optional(list(league, leagueCatalog.length - 3)),
+  settings: optional(shape({ activeLeagueIds: list(oneOf(...leagueCatalog.map((item) => item.id)), leagueCatalog.length), startDate: oneOf(defaultStartDate), databaseVersion: oneOf(1), day: range(0, seasonDays - 1) })),
   source: optional(shape({ id: text, snapshotId: text, createdAt: text, providers: list(provider, 2), seasons: list(shape({ name: text, year: range(1900, 2200), division: oneOf(1, 2) }), 2), simulation: simulationConfig, importedClubs: range(1, 40), fictionalClubs: range(0, 59) })),
   finances: list(shape({ teamId: optional(text), season: integer, round: integer, description: text, amount: number, balance: number }), 300000),
   history: list(shape({ teamId: optional(text), teamName: optional(text), cupChampion: optional(text), season: integer, division: oneOf(1, 2, 3), position: integer, points: integer, champion: text, topScorer: text, promoted: list(text, 4), relegated: list(text, 4) }), 1000),
   freeAgents: list(player, 1000), news: list(text, 20) });
 const competition = oneOf('league', 'cup', 'state', 'continental', 'continental-secondary');
 const dataCheck = shape({ career, progress: nullable(shape({ minute: range(0, 89), commands: list(command, 1000), competition: optional(competition),
-  engineVersion: optional(oneOf(1, 2)),
+  engineVersion: optional(oneOf(1, 2, 3)),
   lineups: optional((v) => object(v) && Object.entries(v).length <= 60 && Object.values(v).every(lineup)) })), lastRound: nullable(range(1, 38)), lastCompetition: optional(competition), lastCupRound: optional(nullable(range(1, 6))) });
 const cupCheck = shape({ id: text, name: text, status: oneOf('active', 'deferred'), byeTeamIds: list(text, 24), championId: nullable(text),
-  weeks: optional(list(range(0, 38), 3)), guestIds: optional(list(text, 4)),
+  weeks: optional(list(range(0, 38), 6)), guestIds: optional(list(text, 4)),
   rounds: list(shape({ round: range(1, 6), name: text, afterRound: range(0, 38), matches: list(match, 28) }), 6) });
 const academyCheck = shape({ teamId: nullable(text), season: range(1, 1000), promoted: range(0, 3),
   prospects: list(shape({ player, assessed: bool, status: oneOf('available', 'promoted', 'released') }), 8) });
@@ -109,15 +117,18 @@ const competitionAwards = shape({ id: text, season: range(1, 1000), name: text, 
   selection: awardSelection, coach: nullable(shape({ ...awardClubFields, name: text, user: bool, position: range(1, 60),
     expected: range(1, 60), games: range(1, 100), pointsRate: bounded(0, 1) })) });
 const systemsCheck = shape({
-  competitionAwards: optional(list(competitionAwards, 21000)),
-  seasonAwards: optional(list(shape({ season: range(1, 1000), selection: awardSelection, coachedClubs: list(text, 60) }), 1000)),
-  awardsContext: optional(shape({ season: range(1, 1000), players: list(shape(awardPlayerFields), 5000),
-    competitionsInProgress: optional(list(text, 21)),
-    clubs: list(shape({ ...awardClubFields, strength: bounded(1, 99), reputation: range(0, 100), budget: number, target: range(1, 20) }), 60) })),
+  calendarHistory: optional(list(shape({ season: range(1, 1000), id: text, name: text, country: optional(country),
+    guests: optional(list(shape({ id: text, name: text }), 4)), rounds: list(shape({ day: range(0, seasonDays - 1), round: range(1, 38), title: text,
+      scores: list((entry) => Array.isArray(entry) && entry.length === 4 && text(entry[0]) && text(entry[1]) && range(0, 1000)(entry[2]) && range(0, 1000)(entry[3]), 28) }), 38) }), 28000)),
+  competitionAwards: optional(list(competitionAwards, 28000)),
+  seasonAwards: optional(list(shape({ season: range(1, 1000), selection: awardSelection, coachedClubs: list(text, 250) }), 1000)),
+  awardsContext: optional(shape({ season: range(1, 1000), players: list(shape(awardPlayerFields), 12000),
+    competitionsInProgress: optional(list(text, 28)),
+    clubs: list(shape({ ...awardClubFields, strength: bounded(1, 99), reputation: range(0, 100), budget: number, target: range(1, 28) }), 250) })),
   sponsors: optional(list(shape({ teamId: text, sponsorId: oneOf('raiz', 'vertice', 'pulso'), annual: range(1, 1e12),
     start: range(1, 1003), end: range(1, 1003), target: nullable(range(1, 20)),
-    awardBonuses: optional(list(shape({ kind: oneOf(...sponsorAwardKinds), rate: bounded(.001, .25) }), sponsorAwardKinds.length)) }), 60)),
-  academies: optional(list(academyCheck, 60)),
+    awardBonuses: optional(list(shape({ kind: oneOf(...sponsorAwardKinds), rate: bounded(.001, .25) }), sponsorAwardKinds.length)) }), 250)),
+  academies: optional(list(academyCheck, 250)),
   youthReports: optional(list(shape({ teamId: text, playerId: text, level: range(1, 3) }), 2400)),
   coach: optional(shape({ name: text, reputation: range(0, 100), integrity: range(0, 100), cash: range(0, 1e12),
     salary: range(0, 1e10), suspendedUntil: range(0, 40000), lastWeek: range(0, 40000),
@@ -132,25 +143,27 @@ const systemsCheck = shape({
     && (v.status === 'blocked' && range(2, 40)(v.availableAfterRound) || v.status === 'counter'
       && range(1, 2)(v.attempts) && shape({ years: range(1, 4), salary: range(100, 1e10), bonus: range(0, 1e12) })(v.demand)), 2400)),
   stateCups: optional(list(cupCheck, 15)), continentalCups: optional(list(cupCheck, 2)),
-  savedLineups: optional(list(shape({ teamId: text, name: oneOf('main', 'reserve', 'cup'), lineup }), 180)),
+  savedLineups: optional(list(shape({ teamId: text, name: oneOf('main', 'reserve', 'cup'), lineup }), 750)),
   watchlist: optional(list(shape({ playerId: text, playerName: text, value: range(0, 1e12), clubId: nullable(text) }), 100)),
-  loans: optional(list(shape({ id: text, playerId: text, playerName: text, fromId: text, toId: text, season: range(1, 1000), round: range(1, 38), fee: range(0, 1e12), contract: shape({ salary: range(0, 1e10), yearsRemaining: range(1, 5) }), status: oneOf('active', 'returned') }), 50000)),
-  rivalries: optional(list(shape({ teamIds: list(text, 2), intensity: range(0, 100), reason: text }), 1770)),
-  milestones: optional(list(shape({ id: text, playerId: text, playerName: text, teamId: text, relatedTeamId: optional(text), season: range(1, 1000), round: range(0, 38), kind: oneOf('debut', 'first-goal', 'title', 'transfer', 'reunion'), text }), 2000000)),
-  marketRound: range(0, 38),
-  offers: list(shape({ id: text, playerId: text, playerName: text, buyerId: text, amount: range(0, 1e12), season: range(1, 1000), round: range(1, 38), expiresRound: range(1, 38), status: oneOf('pending', 'accepted', 'rejected', 'expired'), countered: optional(bool) }), 50000),
-  transfers: list(shape({ id: text, playerId: text, playerName: text, fromId: nullable(text), fromName: text, toId: text, toName: text, fee: range(0, 1e12), season: range(1, 1000), round: range(0, 38) }), 200000),
+  loans: optional(list(shape({ id: text, playerId: text, playerName: text, fromId: text, toId: text, season: range(1, 1000), round: range(1, 52), fee: range(0, 1e12), contract: shape({ salary: range(0, 1e10), yearsRemaining: range(1, 5) }), status: oneOf('active', 'returned') }), 50000)),
+  rivalries: optional(list(shape({ teamIds: list(text, 2), intensity: range(0, 100), reason: text }), 25000)),
+  milestones: optional(list(shape({ id: text, playerId: text, playerName: text, teamId: text, relatedTeamId: optional(text), season: range(1, 1000), round: range(0, 52), kind: oneOf('debut', 'first-goal', 'title', 'transfer', 'reunion'), text }), 2000000)),
+  marketRound: range(0, 52),
+  offers: list(shape({ id: text, playerId: text, playerName: text, buyerId: text, amount: range(0, 1e12), season: range(1, 1000), round: range(1, 52), expiresRound: range(1, 52), status: oneOf('pending', 'accepted', 'rejected', 'expired'), countered: optional(bool) }), 50000),
+  transfers: list(shape({ id: text, playerId: text, playerName: text, fromId: nullable(text), fromName: text, toId: text, toName: text, fee: range(0, 1e12), season: range(1, 1000), round: range(0, 52) }), 200000),
   academy: academyCheck,
   board: shape({ teamId: nullable(text), targetPosition: range(1, 20), confidence: range(0, 100), status: oneOf('active', 'dismissed'), lastReviewRound: range(0, 38), appointedRound: range(0, 38), startingPoints: optional(range(0, 114)), reviews: list(shape({ round: range(1, 38), confidence: range(0, 100), note: text }), 10) }),
   cup: cupCheck,
   playerHistory: list(shape({ playerId: text, playerName: text, teamId: text, teamName: text, season: range(1, 1000), division: oneOf(1, 2, 3), appearances: range(0, 60), minutes: range(0, 5400), goals: range(0, 1000), titles: list(text, 4) }), 2000000),
-  clubHistory: list(shape({ teamId: text, teamName: text, season: range(1, 1000), division: oneOf(1, 2, 3), position: range(1, 20), points: range(0, 114), goalsFor: range(0, 1000), goalsAgainst: range(0, 1000), leagueTitle: bool, cupTitle: bool, biggestWin: text, biggestWinMargin: range(0, 1000) }), 60000),
-  lastSummary: nullable(shape({ competition, round: range(1, 38), title: text, result: text, teamId: text, position: range(1, 20), positionChange: range(-19, 19), points: range(0, 114), moneyChange: number, absences: list(text, 60), notes: list(text, 10) })),
-  jobs: list(shape({ season: range(1, 1000), round: range(0, 38), fromId: text, toId: text }), 10000),
+  clubHistory: list(shape({ teamId: text, teamName: text, season: range(1, 1000), division: oneOf(1, 2, 3), position: range(1, 28), points: range(0, 114), goalsFor: range(0, 1000), goalsAgainst: range(0, 1000), leagueTitle: bool, cupTitle: bool, biggestWin: text, biggestWinMargin: range(0, 1000) }), 250000),
+  lastSummary: nullable(shape({ competition, round: range(1, 38), title: text, result: text, teamId: text, position: range(1, 28), positionChange: range(-27, 27), points: range(0, 114), moneyChange: number, absences: list(text, 60), notes: list(text, 10) })),
+  jobs: list(shape({ season: range(1, 1000), round: range(0, 38), day: optional(range(0, seasonDays - 1)), fromId: text, toId: text }), 10000),
 });
 
 export function encodeSave(data: SaveData): string {
-  return JSON.stringify({ version: 2, data });
+  if (!data.career.settings) return JSON.stringify({ version: 2, data });
+  const leagues = allWorldLeagues(data.career).map((league) => ({ ...league, standings: [], schedule: league.schedule.filter((round) => round.matches.every((match) => match.status === 'finished')) }));
+  return JSON.stringify({ version: 3, data: { ...data, career: { ...data.career, ...arrangeDivisions(leagues, leagues[0]) } } });
 }
 
 /** O arquivo é dado externo: rejeita versões e referências inválidas antes de tocar na carreira. */
@@ -158,35 +171,51 @@ export function decodeSave(raw: string): SaveData {
   if (raw.length > 30_000_000) throw new Error('Arquivo de save muito grande.');
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error('O arquivo não contém um save JSON válido.'); }
-  if (!object(parsed) || ![1, 2].includes(parsed.version as number) || !dataCheck(parsed.data)) throw new Error('Save inválido ou versão incompatível.');
+  if (!object(parsed) || ![1, 2, 3].includes(parsed.version as number) || !dataCheck(parsed.data)) throw new Error('Save inválido ou versão incompatível.');
   const data = parsed.data as unknown as SaveData;
   const c = data.career;
   const divisions = worldLeagues(c);
+  const allLeagues = allWorldLeagues(c);
+  if ((parsed.version === 3) !== !!c.settings || !c.settings && (c.additionalLeagues || allLeagues.some((league) => league.competitionId))) throw new Error('Estrutura da carreira inválida.');
+  if (c.settings && (allLeagues.length !== leagueCatalog.length || new Set(allLeagues.map((league) => league.competitionId)).size !== leagueCatalog.length
+    || !c.settings.activeLeagueIds.length || new Set(c.settings.activeLeagueIds).size !== c.settings.activeLeagueIds.length || !divisions.includes(c.league))) throw new Error('Seleção de ligas inválida.');
   const allTeams = worldTeams(c);
   const ids = allTeams.map((t) => t.id);
   const players = [...allTeams.flatMap((t) => t.squad), ...c.freeAgents];
-  if (new Set(ids).size !== divisions.length * 20 || new Set(players.map((p) => p.id)).size !== players.length
-    || !c.league.teams.some((t) => t.id === c.selectedTeamId) || divisions.map((league) => league.teams[0]?.division).sort().some((division, index) => division !== index + 1)
+  if (new Set(ids).size !== (c.settings ? ids.length : divisions.length * 20) || new Set(players.map((p) => p.id)).size !== players.length
+    || !c.league.teams.some((t) => t.id === c.selectedTeamId) || !c.settings && divisions.map((league) => league.teams[0]?.division).sort().some((division, index) => division !== index + 1)
     || allTeams.some((t) => t.squad.length < 11 || t.squad.some((p) => p.currentTeamId !== t.id))
     || c.freeAgents.some((p) => p.currentTeamId !== null)) throw new Error('Save contém clubes ou jogadores inconsistentes.');
-  for (const l of divisions) {
-    if (l.teams.length !== 20 || l.teams.some((t) => t.division !== l.teams[0].division)) throw new Error('Divisão inválida no save.');
-    const expected = generateSchedule(l.teams.map((t) => t.id));
-    if (l.schedule.length !== expected.length) throw new Error('Calendário inválido no save.');
+  const seed = (c.seed ^ Math.imul(c.season - 1, 0x9e3779b9)) >>> 0;
+  for (const l of allLeagues) {
+    const definition = leagueDefinition(l.competitionId);
+    if (c.settings && (!definition || l.id !== definition.id || l.name !== definition.name || l.teams.length !== definition.participants
+      || l.teams.some((team) => team.countryId !== definition.country || team.division !== definition.division || team.leagueId !== definition.id))) throw new Error('Liga inválida no save.');
+    if (!c.settings && (l.teams.length !== 20 || l.teams.some((t) => t.division !== l.teams[0].division))) throw new Error('Divisão inválida no save.');
+    const expected = definition ? (divisions.includes(l) ? competitionSchedule(definition, l.teams) : []) : generateSchedule(l.teams.map((t) => t.id));
+    if (c.settings ? l.schedule.length > expected.length : l.schedule.length !== expected.length) throw new Error('Calendário inválido no save.');
     let pending = false;
     l.schedule.forEach((r, index) => {
-      if (r.round !== index + 1 || r.matches.length !== 10 || r.matches.some((m, i) => m.id !== expected[index].matches[i].id
+      if (r.round !== index + 1 || r.day !== expected[index].day || r.matches.length !== expected[index].matches.length || r.matches.some((m, i) => m.id !== expected[index].matches[i].id
         || m.homeTeamId !== expected[index].matches[i].homeTeamId || m.awayTeamId !== expected[index].matches[i].awayTeamId
         || (m.status === 'finished') !== (m.score !== null))) throw new Error('Partida inválida no save.');
       const finished = r.matches.every((m) => m.status === 'finished');
+      if (c.settings && (!finished || r.day! > c.settings.day)) throw new Error('Data de partida inconsistente no save.');
       if (pending && finished || !finished && r.matches.some((m) => m.status === 'finished')) throw new Error('Rodadas fora de ordem no save.');
       if (!finished) pending = true;
     });
-    l.standings = calculateStandings(l, (c.seed ^ Math.imul(c.season - 1, 0x9e3779b9)) >>> 0);
+    if (c.settings && definition) {
+      const rest = expected.slice(l.schedule.length);
+      if (rest[0] && rest[0].day! < c.settings.day) throw new Error('Partida pendente antes da data da carreira.');
+      l.schedule.push(...rest);
+      l.rules = configuredRules(definition, c.settings.activeLeagueIds);
+    }
+    l.standings = l.schedule.length ? calculateStandings(l, seed) : [];
   }
   const completed = (l: Career['league']) => l.schedule.filter((r) => r.matches.every((m) => m.status === 'finished')).length;
-  if (divisions.some((league) => completed(c.league) !== completed(league)) || data.lastRound !== null && data.lastRound > completed(c.league)) throw new Error('Divisões fora de sincronia no save.');
-  if (data.progress && ((data.progress.competition ?? 'league') === 'league' && completed(c.league) >= 38 || data.progress.commands.some((cmd, i, commands) => cmd.minute > data.progress!.minute || i > 0 && cmd.minute < commands[i - 1].minute))) throw new Error('Partida em andamento inválida.');
+  if (!c.settings && divisions.some((league) => completed(c.league) !== completed(league)) || data.lastRound !== null && data.lastRound > completed(c.league)) throw new Error('Divisões fora de sincronia no save.');
+  if (data.progress && ((data.progress.competition ?? 'league') === 'league' && (completed(c.league) >= c.league.schedule.length
+    || !!c.settings && c.league.schedule[completed(c.league)].day !== c.settings.day) || data.progress.commands.some((cmd, i, commands) => cmd.minute > data.progress!.minute || i > 0 && cmd.minute < commands[i - 1].minute))) throw new Error('Partida em andamento inválida.');
   if (parsed.version === 1) {
     c.systems = createSystems(c);
     c.finances = c.finances.map((entry) => ({ ...entry, teamId: entry.teamId ?? c.selectedTeamId! }));
@@ -197,7 +226,8 @@ export function decodeSave(raw: string): SaveData {
           if (team.id === c.selectedTeamId && c.lineup) {
             lineups[team.id] = c.lineup;
           } else {
-            const lineup = autoPickLineup(team, undefined, false, data.progress.engineVersion === 2 || players.some((p) => p.trait !== undefined));
+            const personality = data.progress.engineVersion === 2 || data.progress.engineVersion === 3 || players.some((p) => p.trait !== undefined);
+            const lineup = autoPickLineup(team, undefined, false, personality, data.progress.engineVersion !== 3);
             lineup.substituteIds = team.squad.filter((p) => !lineup.starterIds.includes(p.id) && !p.injury && !p.discipline.suspendedMatches).map((p) => p.id).sort();
             lineups[team.id] = lineup;
           }
@@ -254,7 +284,7 @@ function validateSystems(c: Career, ids: string[], playerIds: string[]): void {
     || !unique(edition.players.map((entry) => entry.kind)) || edition.players.some((entry) => !validCampaign(entry.winner))
     || !validSelection(edition.selection)) || !unique(ceremonies.map((entry) => String(entry.season)))
     || ceremonies.some((entry) => entry.season > c.season || !validSelection(entry.selection) || !unique(entry.coachedClubs) || entry.coachedClubs.some((id) => !club(id)))
-    || context && (context.season !== c.season || context.clubs.length !== ids.length || !unique(context.clubs.map((item) => item.teamId))
+    || context && (context.season !== c.season || context.clubs.length !== worldLeagues(c).reduce((total, league) => total + league.teams.length, 0) || !unique(context.clubs.map((item) => item.teamId))
       || context.clubs.some((item) => !club(item.teamId)) || !unique(context.players.map((item) => item.playerId)))
     || [...worldTeams(c).flatMap((team) => team.squad), ...c.freeAgents].some((entry) => (entry.marketPrestige?.season ?? 0) > c.season)) {
     throw new Error('Premiações e prestígio de mercado inconsistentes.');
@@ -270,7 +300,7 @@ function validateSystems(c: Career, ids: string[], playerIds: string[]): void {
   if (!unique(s.loans.map((l) => l.id)) || !unique(loans.map((l) => l.playerId)) || s.loans.some((l) => !club(l.fromId) || !club(l.toId) || l.fromId === l.toId || l.season > c.season)
     || loans.some((l) => l.season !== c.season || !worldTeams(c).find((t) => t.id === l.toId)?.squad.some((p) => p.id === l.playerId && p.contract?.salary === l.contract.salary && p.contract?.yearsRemaining === l.contract.yearsRemaining))) throw new Error('Empréstimos inconsistentes no save.');
   if (s.board.teamId !== c.selectedTeamId && s.board.teamId !== null || s.academy.teamId !== c.selectedTeamId && s.academy.teamId !== null
-    || s.academy.season !== c.season || s.marketRound > Math.min(38, completed(c.league) + 1)) throw new Error('Gestão de clube inconsistente no save.');
+    || s.academy.season !== c.season || s.marketRound > (c.settings ? Math.floor(c.settings.day / 7) + 1 : Math.min(38, completed(c.league) + 1))) throw new Error('Gestão de clube inconsistente no save.');
   if (new Set(s.offers.map((o) => o.id)).size !== s.offers.length || s.offers.some((o) => !club(o.buyerId) || o.status === 'pending' && (!c.league.teams.find((t) => t.id === c.selectedTeamId)!.squad.some((p) => p.id === o.playerId) || o.buyerId === c.selectedTeamId || o.season !== c.season))) throw new Error('Proposta inválida no save.');
   if (s.transfers.some((t) => !club(t.toId) || t.fromId !== null && !club(t.fromId))) throw new Error('Histórico de transferências inválido.');
   if (new Set(s.transfers.map((t) => t.id)).size !== s.transfers.length || s.offers.some((o) => o.expiresRound < o.round || o.season > c.season)) throw new Error('Movimentações de mercado inconsistentes.');
@@ -288,26 +318,35 @@ function validateSystems(c: Career, ids: string[], playerIds: string[]): void {
     || !unique((item.awardBonuses ?? []).map((clause) => clause.kind)))) throw new Error('Patrocínios inconsistentes.');
   const reports = s.youthReports ?? [];
   if (!unique(reports.map((item) => JSON.stringify([item.teamId, item.playerId]))) || reports.some((item) => !club(item.teamId))) throw new Error('Observações da base inconsistentes.');
-  if (s.coach && (!s.coach.name.trim() || s.coach.name.length > 60 || s.coach.lastWeek > (c.season - 1) * 38 + completed(c.league)
+  if (s.coach && (!s.coach.name.trim() || s.coach.name.length > 60 || s.coach.lastWeek > careerWeek(c)
     || s.coach.stints.some((entry) => !club(entry.teamId) || entry.season > c.season || entry.ended !== undefined && entry.ended < entry.started
       || entry.games !== entry.wins + entry.draws + entry.losses) || !unique(s.coach.bets.map((bet) => bet.id)))) throw new Error('Histórico do treinador inconsistente.');
   const national = s.cup;
-  if (national.weeks || national.guestIds) throw new Error('Regulamento nacional inválido.');
-  validateCup(national, ids, careerConfig.cupWeeks, [ids.length - 32, 16, 8, 4, 2, 1], 64 - ids.length);
+  const domestic = c.settings ? worldLeagues(c).filter((league) => league.teams[0].countryId === 'BR').flatMap((league) => league.teams.map((team) => team.id)) : ids;
+  const small = !!c.settings && domestic.length === 20;
+  const nationalWeeks = small ? careerConfig.cupWeeks.slice(1) : careerConfig.cupWeeks;
+  if (national.weeks?.join() !== (small ? nationalWeeks.join() : undefined) || national.guestIds
+    || c.settings && (national.status === 'active') !== !!domestic.length) throw new Error('Regulamento nacional inválido.');
+  validateCup(national, domestic, nationalWeeks, small ? [4, 8, 4, 2, 1] : [domestic.length - 32, 16, 8, 4, 2, 1], (small ? 32 : 64) - domestic.length);
   const states = s.stateCups ?? [];
   const continental = s.continentalCups ?? [];
-  if (states.length !== (c.extraLeague ? ids.length / 4 : 0) || continental.length !== (c.extraLeague && c.season > 1 ? 2 : 0)) throw new Error('Competições da temporada inválidas.');
+  const south = c.settings ? !!domestic.length || c.settings.activeLeagueIds.includes('ARG-1') : !!c.extraLeague;
+  if (states.length !== (c.settings ? domestic.length / 4 : c.extraLeague ? ids.length / 4 : 0) || continental.length !== (south && c.season > 1 ? 2 : 0)) throw new Error('Competições da temporada inválidas.');
   if (!unique([national, ...states, ...continental].map((cup) => cup.id))) throw new Error('Competições duplicadas.');
   const entrants = (cup: Cup) => cup.rounds[0]?.matches.flatMap((m) => [m.homeTeamId, m.awayTeamId]) ?? [];
-  if (states.some((cup) => cup.guestIds || cup.status !== 'active' || cup.weeks?.join() !== '0,0') || new Set(states.flatMap(entrants)).size !== (states.length ? ids.length : 0)) throw new Error('Estaduais inválidos.');
-  for (const cup of states) validateCup(cup, ids, [0, 0], [2, 1], 0);
+  if (states.some((cup) => cup.guestIds || cup.status !== 'active' || cup.weeks?.join() !== '0,0') || new Set(states.flatMap(entrants)).size !== (states.length ? domestic.length : 0)) throw new Error('Estaduais inválidos.');
+  for (const cup of states) validateCup(cup, domestic, [0, 0], [2, 1], 0);
   const guests = continental.flatMap((cup) => cup.guestIds ?? []);
   if (!unique(guests) || guests.some(club) || !unique(continental.flatMap(entrants))) throw new Error('Participantes continentais inválidos.');
   for (const [index, cup] of continental.entries()) {
     const weeks = index === 0 ? [10, 24, 37] : [11, 25, 38];
     if (cup.status !== 'active' || cup.weeks?.join() !== weeks.join() || cup.guestIds?.length !== 4 || cup.guestIds.some((id) => !entrants(cup).includes(id))) throw new Error('Torneio continental inválido.');
-    validateCup(cup, [...ids, ...cup.guestIds], weeks, [4, 2, 1], 0);
+    const eligible = c.settings ? worldLeagues(c).filter((league) => ['BR', 'ARG'].includes(league.teams[0].countryId!)).flatMap((league) => league.teams.map((team) => team.id)) : ids;
+    validateCup(cup, [...eligible, ...cup.guestIds], weeks, [4, 2, 1], 0);
   }
+  const settings = c.settings;
+  if (settings && allCups(c).some((cup) => cup.rounds.some((round) => round.matches.every((match) => match.status === 'finished')
+    ? cupDay(cup, round) > settings.day : cupDay(cup, round) < settings.day))) throw new Error('Data de copa inconsistente no save.');
 }
 
 function validateCup(cup: Cup, ids: string[], weeks: readonly number[], sizes: number[], byes: number): void {

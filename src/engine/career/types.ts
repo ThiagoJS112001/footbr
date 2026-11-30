@@ -55,17 +55,26 @@ export interface Cup {
 }
 export interface PlayerSeasonRecord {
   playerId: string; playerName: string; teamId: string; teamName: string; season: number; division: number;
-  appearances: number; minutes: number; goals: number; titles: string[];
+  appearances: number; minutes: number; goals: number; titles: string[]; leagueId?: string;
 }
 export interface ClubSeasonRecord {
   teamId: string; teamName: string; season: number; division: number; position: number; points: number;
-  goalsFor: number; goalsAgainst: number; leagueTitle: boolean; cupTitle: boolean; biggestWin: string; biggestWinMargin: number;
+  goalsFor: number; goalsAgainst: number; leagueTitle: boolean; cupTitle: boolean; biggestWin: string; biggestWinMargin: number; leagueId?: string;
 }
 export interface RoundSummary {
   competition: import('./progression').Competition; round: number; title: string; result: string; teamId: string;
   position: number; positionChange: number; points: number; moneyChange: number; absences: string[]; notes: string[];
 }
+export interface CalendarEdition {
+  season: number;
+  id: string;
+  name: string;
+  country?: import('./leagueCatalog').CountryId;
+  guests?: { id: string; name: string }[];
+  rounds: { day: number; round: number; title: string; scores: [string, string, number, number][] }[];
+}
 export interface CareerSystems {
+  calendarHistory?: CalendarEdition[];
   competitionAwards?: CompetitionAwards[];
   seasonAwards?: SeasonAwards[];
   awardsContext?: AwardsContext;
@@ -83,5 +92,5 @@ export interface CareerSystems {
   continentalCups?: Cup[];
   marketRound: number; offers: TransferOffer[]; transfers: TransferRecord[]; academy: Academy; board: Board; cup: Cup;
   playerHistory: PlayerSeasonRecord[]; clubHistory: ClubSeasonRecord[]; lastSummary: RoundSummary | null;
-  jobs: { season: number; round: number; fromId: string; toId: string }[];
+  jobs: { season: number; round: number; day?: number; fromId: string; toId: string }[];
 }

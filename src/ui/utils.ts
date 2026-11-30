@@ -1,4 +1,5 @@
-import type { Team, Match, PlayerPosition } from '../engine/models';
+import type { Team, Match, Player, PlayerPosition } from '../engine/models';
+import { positionFit } from '../engine/models/positionCompatibility';
 
 export const formationLabel = (formation: string) => formation === '4-1-2-1-2' ? '4-4-2 Losango' : formation;
 
@@ -10,6 +11,11 @@ export const positionOrder = (position: PlayerPosition) => tacticalPositionOrder
 export const positionNames: Record<PlayerPosition, string> = {
   GK: 'Goleiro', CB: 'Zagueiro', LB: 'Lateral esquerdo', RB: 'Lateral direito', DM: 'Volante', CM: 'Meia central',
   AM: 'Meia ofensivo', LW: 'Ponta esquerda', RW: 'Ponta direita', ST: 'Atacante',
+};
+export const fitLabels = { natural: 'Posição natural', adapted: 'Adaptado', risky: 'Improvisação de alto risco' } as const;
+export const fitDetail = (player: Player, position: PlayerPosition) => {
+  const { compatibility, effective, status } = positionFit(player, position);
+  return `${player.name} · Posição natural: ${positionNames[player.primaryPosition]} · Posição atual: ${positionNames[position]} · Força original: ${player.overall} · Força efetiva: ${Math.round(effective)} · Compatibilidade: ${compatibility}% · ${fitLabels[status]}.${status === 'risky' ? ' O jogador poderá apresentar desempenho muito abaixo do esperado.' : ''}`;
 };
 export const averageOverall = (team: Team) => team.squad.reduce((sum, player) => sum + player.overall, 0) / team.squad.length;
 export const currency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(value);

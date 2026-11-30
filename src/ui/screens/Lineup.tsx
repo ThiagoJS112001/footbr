@@ -1,10 +1,11 @@
 import { useState, type DragEvent, type HTMLAttributes } from 'react';
 import type { Player, Team, Tactic } from '../../engine/models';
 import { autoPickLineup, formationSlots, formations } from '../../engine/league';
-import { maxReserves } from '../../engine/league/lineup';
-import { nextCupEvent, seasonComplete } from '../../engine/career/progression';
+import { lineupSlotIds, maxReserves } from '../../engine/league/lineup';
+import { positionFit } from '../../engine/models/positionCompatibility';
+import { nextManagedMatch, seasonComplete } from '../../engine/career/progression';
 import { needsSeasonSponsor, seasonSponsorMessage } from '../../engine/career/sponsors';
-import { worldTeams } from '../../engine/career/world';
+import { competitionTeams } from '../../engine/career/cup';
 import { presetLabels, type LineupPreset } from '../../engine/career/preparation';
 import { careerOf, useGameStore } from '../store/gameStore';
 import { ClubBadge } from '../components/ClubBadge';
@@ -34,10 +35,10 @@ export function LineupScreen({ team }: { team: Team }) {
   const career = careerOf(state);
   const complete = seasonComplete(career);
   const needsSponsor = needsSeasonSponsor(career);
-  const cup = nextCupEvent(career);
+  const { cup } = nextManagedMatch(career);
   const pending = league?.schedule.find((round) => round.matches.some((match) => match.status !== 'finished'));
   const fixture = (cup?.round.matches ?? pending?.matches)?.find((match) => match.status !== 'finished' && (match.homeTeamId === team.id || match.awayTeamId === team.id));
-  const clubs = worldTeams(career);
+  const clubs = competitionTeams(career);
   const home = clubs.find((club) => club.id === fixture?.homeTeamId);
   const away = clubs.find((club) => club.id === fixture?.awayTeamId);
   let lineup = saved;
@@ -46,19 +47,20 @@ export function LineupScreen({ team }: { team: Team }) {
   const tactic = lineup?.tactic ?? team.defaultTactic;
   const slots = formationSlots(tactic.formation);
   const playersById = new Map(team.squad.map((player) => [player.id, player]));
-  const starters = slots.map((_, index) => playersById.get(lineup?.starterIds[index] ?? ''));
+  const starterIds = lineup ? lineupSlotIds(lineup, team.squad) : [];
+  const starters = slots.map((_, index) => playersById.get(starterIds[index] ?? ''));
   const reserves = (lineup?.substituteIds ?? []).flatMap((id) => playersById.get(id) ?? []);
   const unavailablePlayers = [...starters, ...reserves].filter((p): p is Player => !!p && !!(p.injury || p.discipline.suspendedMatches));
   const unselected = team.squad.filter((p) => !lineup?.starterIds.includes(p.id) && !lineup?.substituteIds.includes(p.id));
   const starterCount = starters.filter(Boolean).length;
   const average = (attribute: 'overall' | 'fitness' | 'morale') => Math.round(starters.reduce((total, p) => total + (p?.[attribute] ?? 0), 0) / (starterCount || 1));
+  const effectiveAverage = Math.round(starters.reduce((total, p, index) => total + (p ? positionFit(p, slots[index]).effective : 0), 0) / (starterCount || 1));
 
   const dragged = playersById.get(draggedId ?? '');
-  const draggedSlot = lineup?.starterIds.indexOf(draggedId ?? '') ?? -1;
+  const draggedSlot = starterIds.indexOf(draggedId ?? '');
   const fromBench = !!lineup?.substituteIds.includes(draggedId ?? '');
   const benchFull = reserves.length >= maxReserves;
-  const fits = (player: Player | undefined, index: number) => !!player && !player.injury && !player.discipline.suspendedMatches
-    && (player.primaryPosition === slots[index] || player.secondaryPosition === slots[index]);
+  const available = (player: Player | undefined) => !!player && !player.injury && !player.discipline.suspendedMatches;
 
   const dragSource = (player?: Player): HTMLAttributes<HTMLElement> => {
     if (!lineup || !player) return {};
@@ -92,9 +94,10 @@ export function LineupScreen({ team }: { team: Team }) {
     };
   };
 
+  const canDropStarter = (index: number) => index !== draggedSlot && available(dragged)
+    && (draggedSlot < 0 || available(starters[index]));
   const starterDrop = (index: number) => {
-    const canDrop = index !== draggedSlot && fits(dragged, index)
-      && (draggedSlot < 0 || fits(starters[index], draggedSlot));
+    const canDrop = canDropStarter(index);
     return {
       ...dropTarget(canDrop, () => pickPlayer(index, dragged!.id)),
       className: canDrop ? views.dropSlot : undefined,
@@ -111,10 +114,10 @@ export function LineupScreen({ team }: { team: Team }) {
       {...dropTarget(moveToGroup && (!bench || !benchFull), () => toggleReserve(dragged!.id))}>
       <DataTable caption={name} rows={rows} getRowId={(p) => p.id} getRowProps={(player) => ({
         ...dragSource(player),
-        ...dropTarget(draggedSlot >= 0 && fits(player, draggedSlot), () => pickPlayer(draggedSlot, player.id)),
+        ...dropTarget(draggedSlot >= 0 && available(player), () => pickPlayer(draggedSlot, player.id)),
         ...dropTarget(bench && moveToGroup, () => toggleReserve(dragged!.id, player.id)),
         ...dropTarget(!bench && moveToGroup && !player.injury && !player.discipline.suspendedMatches, () => toggleReserve(player.id, dragged!.id)),
-        className: draggedSlot >= 0 && fits(player, draggedSlot) ? views.dropSlot : undefined,
+        className: draggedSlot >= 0 && available(player) ? views.dropSlot : undefined,
       })} columns={[
         { id: 'name', label: 'Jogador', render: (p) => <span className={views.inline}><Icon name="shirt" size={22} className={views.rosterShirt} />{p.name}<PlayerStatus player={p} /></span> },
         { id: 'position', label: 'Posição', render: (p) => <span className={styles.positionTag}>{positionLabels[p.primaryPosition]}</span> },
@@ -146,7 +149,8 @@ export function LineupScreen({ team }: { team: Team }) {
     {unavailablePlayers.length > 0 && <p className={styles.error} role="alert">Revise a escalação. {unavailablePlayers.map((p) => p.name).join(', ')} {unavailablePlayers.length === 1 ? 'está indisponível' : 'estão indisponíveis'} para a partida.</p>}
     <div className={`${styles.panel} ${views.surface} ${views.lineupSummary}`}>
       <div className={views.lineupAverages}>
-        <span className={styles.muted}>Força média<strong>{average('overall')}</strong></span>
+        <span className={styles.muted}>Força média em campo<strong>{effectiveAverage}</strong></span>
+        <span className={styles.muted}>Força média original<strong>{average('overall')}</strong></span>
         <span className={styles.muted}>Condição média<strong>{average('fitness')}%</strong></span>
         <span className={styles.muted}>Moral<strong>{average('morale')}%</strong></span>
       </div>
@@ -166,7 +170,8 @@ export function LineupScreen({ team }: { team: Team }) {
           <button className={styles.secondaryButton} onClick={() => setTab('Instruções')}><Icon name="news" size={17} />Instruções da equipe</button>
         </div>
         <div className={views.pitch}>
-          <TacticalPitch formation={tactic.formation} players={starters} variant="lineup" getSlotProps={(index) => ({
+          <TacticalPitch formation={tactic.formation} players={starters} variant="lineup"
+            previewPlayer={(index) => canDropStarter(index) ? dragged : undefined} getSlotProps={(index) => ({
             ...dragSource(starters[index]),
             ...starterDrop(index),
           })} />

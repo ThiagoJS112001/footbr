@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { countries, leagueDefinition } from '../../engine/career/leagueCatalog';
 import type { Career } from '../../engine/career/career';
 import { awardLabels } from '../../engine/career/awardTypes';
 import type { AwardCampaign, AwardSelection, CompetitionAwards } from '../../engine/career/awardTypes';
@@ -85,8 +86,11 @@ export function AwardArchive({ career, ceremony = false }: { career: Career; cer
   const seasons = [...new Set(all.map((edition) => edition.season))].sort((a, b) => b - a);
   const [season, setSeason] = useState(ceremony ? career.season : seasons[0] ?? career.season);
   const [competition, setCompetition] = useState('all');
+  const [country, setCountry] = useState('all');
+  const [limit, setLimit] = useState(8);
   const [player, setPlayer] = useState<AwardCampaign | null>(null);
-  const editions = all.filter((edition) => edition.season === season).sort((a, b) =>
+  const editions = all.filter((edition) => edition.season === season && (country === 'all' || (leagueDefinition(edition.id)?.country
+    ?? (edition.kind === 'continental' || edition.kind === 'continental-secondary' ? 'SA' : 'BR')) === country)).sort((a, b) =>
     competitionOrder[a.kind] - competitionOrder[b.kind] || (a.division ?? 0) - (b.division ?? 0) || a.name.localeCompare(b.name, 'pt-BR') || a.id.localeCompare(b.id));
   const selected = editions.find((edition) => edition.id === competition);
   const closing = career.systems.seasonAwards?.find((entry) => entry.season === season);
@@ -106,10 +110,14 @@ export function AwardArchive({ career, ceremony = false }: { career: Career; cer
   return <div className={awards.archive}>
     <div className={awards.filters}>
       {!ceremony && !!seasons.length && <label className={styles.filterLabel}>Temporada
-        <select value={season} onChange={(event) => { setSeason(Number(event.target.value)); setCompetition('all'); }}>
+        <select value={season} onChange={(event) => { setSeason(Number(event.target.value)); setCompetition('all'); setLimit(8); }}>
           {seasons.map((year) => <option key={year} value={year}>Temporada {year}</option>)}
         </select>
       </label>}
+      {career.settings && <label className={styles.filterLabel}>País<select value={country} onChange={(event) => { setCountry(event.target.value); setCompetition('all'); setLimit(8); }}>
+        <option value="all">Todos os países</option>{Object.entries(countries).filter(([id]) => career.settings!.activeLeagueIds.some((leagueId) => leagueDefinition(leagueId)?.country === id))
+          .map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}<option value="SA">América do Sul</option>
+      </select></label>}
       <label className={styles.filterLabel}>Competição
         <select ref={competitionPicker} value={competition} onChange={(event) => setCompetition(event.target.value)}>
           <option value="all">Todas as competições</option>
@@ -126,8 +134,9 @@ export function AwardArchive({ career, ceremony = false }: { career: Career; cer
     </Panel>}
     {!selected && closing && <Selection title="Seleção da Temporada" selection={closing.selection} inspect={setPlayer} />}
     {selected && <Selection title={awardLabels.selection} selection={selected.selection} inspect={setPlayer} />}
-    {(selected ? [selected] : editions).map((edition) => <Edition key={edition.id} edition={edition} inspect={setPlayer}
+    {(selected ? [selected] : career.settings ? editions.slice(0, limit) : editions).map((edition) => <Edition key={edition.id} edition={edition} inspect={setPlayer}
       showSelection={() => showSelection(edition.id)} />)}
+    {career.settings && !selected && editions.length > limit && <button className={styles.secondaryButton} onClick={() => setLimit(limit + 8)}>Mostrar mais premiações</button>}
     {!editions.length && <Panel title="Histórico de premiações" icon="cup"><p className={styles.tableNote}>As premiações ficam disponíveis assim que uma competição termina.</p></Panel>}
   </div>;
 }

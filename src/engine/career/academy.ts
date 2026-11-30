@@ -9,6 +9,7 @@ import { careerConfig as config } from './config';
 import { ownTeam, replaceTeams, requireManagedClub } from './world';
 import { clubProfile, identityHash } from '../models/personality';
 import { rosterSize } from './market';
+import { countryOf } from './leagueCatalog';
 
 export function createAcademy(team: Team | undefined, seed: number, season: number): Academy {
   if (!team) return { teamId: null, season, promoted: 0, prospects: [] };
@@ -20,6 +21,7 @@ export function createAcademy(team: Team | undefined, seed: number, season: numb
   return { teamId: team.id, season, promoted: 0, prospects: positions.slice(0, config.academyProspects).map((position, i) => {
     const player = academy.squad.find((p) => p.primaryPosition === position)!;
     return { assessed: false, status: 'available', player: { ...player, id: `${team.id}-prospect-${season}-${i}`, currentTeamId: null, contract: null,
+      nationality: team.countryId ? countryOf(team.countryId).name : player.nationality,
       age: randomInt(rng, 16, 18), potential: Math.min(94, player.overall + randomInt(rng, 4, 23) + (clubProfile(team) === 'academy' ? 3 : 0)), fitness: 100 } };
   }) };
 }

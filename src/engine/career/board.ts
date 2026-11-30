@@ -2,7 +2,7 @@ import type { League, Team } from '../models';
 import type { Career } from './career';
 import type { Board } from './types';
 import { clubAcademy } from './academy';
-import { arrangeDivisions, completedRounds, ownTeam, worldLeagues } from './world';
+import { allWorldLeagues, arrangeDivisions, completedRounds, ownTeam, worldLeagues } from './world';
 import { appointCoach, coachJobs, dismissCoach, negotiatedSalary } from './coach';
 import { clubProfile } from '../models/personality';
 import { minutesPlayed } from '../league/season';
@@ -22,7 +22,7 @@ export function evaluateBoard(career: Career, round: number): Career {
   if (!boardReviewDue(career, round)) return career;
   const row = career.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
   const team = ownTeam(career);
-  const targetPpg = 2.25 - (board.targetPosition - 1) / 19 * 1.1;
+  const targetPpg = 2.25 - (board.targetPosition - 1) / (career.league.teams.length - 1) * 1.1;
   const ratio = (row.points - (board.startingPoints ?? 0)) / Math.max(1, row.played - board.appointedRound) / targetPpg;
   const performance = ratio >= 1 ? 8 : ratio >= .85 ? 2 : ratio >= .65 ? -6 : -12;
   const debtPenalty = team.budget < 0 ? Math.min(8, 2 + Math.floor(-team.budget / Math.max(1, team.payroll))) : 0;
@@ -43,11 +43,11 @@ export function takeJob(career: Career, teamId: string, proposedSalary?: number)
   if (!availableJobs(career).some((t) => t.id === teamId)) throw new Error('Proposta de emprego indisponível.');
   const league = worldLeagues(career).find((l) => l.teams.some((t) => t.id === teamId))!;
   const team = league.teams.find((t) => t.id === teamId)!;
-  const round = completedRounds(career);
-  return appointCoach(career, { ...career, selectedTeamId: teamId, ...arrangeDivisions(worldLeagues(career), league), lineup: null,
+  const round = completedRounds({ league });
+  return appointCoach(career, { ...career, selectedTeamId: teamId, ...arrangeDivisions(allWorldLeagues(career), league), lineup: null,
     finances: [...career.finances, { teamId, season: career.season, round, amount: 0, description: 'Início do trabalho no clube', balance: team.budget }],
     news: [`Você assumiu ${team.name} na rodada ${round}.`, ...career.news].slice(0, 20), systems: { ...career.systems, lastSummary: null,
-      jobs: [...career.systems.jobs, { season: career.season, round, fromId: career.selectedTeamId!, toId: teamId }],
+      jobs: [...career.systems.jobs, { season: career.season, round, day: career.settings?.day, fromId: career.selectedTeamId!, toId: teamId }],
       board: createBoard(team, league, round), academy: clubAcademy(career, team),
       academies: [...(career.systems.academies ?? []).filter((entry) => entry.teamId !== teamId && entry.teamId !== career.selectedTeamId),
         ...(career.systems.academy.teamId ? [career.systems.academy] : [])],

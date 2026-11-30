@@ -44,6 +44,7 @@ export function rankCampaigns(rounds: { matches: Match[] }[], context: AwardsCon
     }
     const homeGoals = goals.filter((goal) => goal.teamId === match.homeTeamId).length;
     const completeGoalLog = homeGoals === match.score.home && goals.length - homeGoals === match.score.away;
+    const goalkeepers = match.goalkeeping && new Map(match.goalkeeping.map((entry) => [entry.playerId, entry]));
     const decisive = knockout ? (stage + 1) / rounds.length : 0;
     for (const { playerId, teamId, minutes, startedAt, rating } of ratings) {
       const identity = identities.get(playerId);
@@ -63,14 +64,19 @@ export function rankCampaigns(rounds: { matches: Match[] }[], context: AwardsCon
       const home = teamId === match.homeTeamId;
       const lineup = home ? match.homeLineup : match.awayLineup;
       const isKeeper = (lineup?.positions?.[playerId] ?? identity.position) === 'GK';
-      if (isKeeper && minutes > 0 && (completeGoalLog || minutes === 90)) {
+      const goalkeeper = goalkeepers?.get(playerId);
+      if (goalkeeper) {
+        total.goalsConceded += goalkeeper.conceded;
+        total.cleanSheets += Number(goalkeeper.minutes >= 60 && goalkeeper.conceded === 0);
+        total.goalkeeperMinutes += goalkeeper.minutes;
+      } else if (!goalkeepers && isKeeper && minutes > 0 && (completeGoalLog || minutes === 90)) {
         const conceded = minutes === 90 ? (home ? match.score.away : match.score.home)
           : goals.filter((goal) => goal.teamId !== teamId && goal.minute > startedAt && goal.minute <= startedAt + minutes).length;
         total.goalsConceded += conceded;
         total.cleanSheets += Number(minutes >= 60 && conceded === 0);
         total.goalkeeperMinutes += minutes;
       }
-      if (isKeeper) total.saves += saves.get(playerId) ?? 0;
+      if (goalkeeper || !goalkeepers && isKeeper) total.saves += goalkeeper?.saves ?? saves.get(playerId) ?? 0;
       for (const goal of goals) if (goal.teamId === teamId) {
         if (goal.playerId === playerId) { total.goals++; split.goals++; }
         if (goal.assistPlayerId === playerId) { total.assists++; split.assists++; }

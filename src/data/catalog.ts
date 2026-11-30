@@ -1,9 +1,16 @@
 /** Identidade obtida do provedor. Nunca contém atributos ou contratos simulados. */
-export type Provider = 'api-football' | 'demo';
+export type Provider = 'api-football' | 'demo' | 'file';
 export interface ImageRef {
   sourceUrl: string | null;
   displayUrl: string | null;
   license: string | null;
+}
+export function catalogImageUrl(value: string): string | null {
+  if (/^\/api\/media\/[a-f0-9-]+$/.test(value) || /^\/escudos\/brasileirao-2026\/[a-z0-9-]+\.png$/.test(value)) return value;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'media.api-sports.io' ? url.href : null;
+  } catch { return null; }
 }
 export interface ClubFacts {
   externalId: number;

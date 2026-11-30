@@ -1,6 +1,7 @@
 import { gzipSync, gunzipSync, strToU8, strFromU8 } from 'fflate';
 
 const prefix = 'footbr:gzip:1:';
+const livePrefix = 'footbr:live:1:';
 const maxBytes = 30_000_000;
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   let value = index;
@@ -14,15 +15,26 @@ function crc32(bytes: Uint8Array): number {
 }
 
 /** Apenas o armazenamento local é comprimido; a exportação continua sendo JSON. */
-export function encodeStoredSave(raw: string): string {
+export function encodeStoredSave(raw: string, dense = false): string {
   const bytes = strToU8(raw);
   if (bytes.length > maxBytes) throw new Error('Save muito grande para armazenamento local.');
-  const zipped = gzipSync(bytes, { level: 1 });
+  const zipped = gzipSync(bytes, { level: dense ? 4 : 1 });
   let binary = '';
   for (let offset = 0; offset < zipped.length; offset += 8192) binary += String.fromCharCode(...zipped.subarray(offset, offset + 8192));
   return prefix + btoa(binary);
 }
+export function encodeStoredLiveSave(base: string, progress: unknown): string {
+  return livePrefix + JSON.stringify(progress) + '\n' + base;
+}
 export function decodeStoredSave(stored: string): string {
+  if (stored.startsWith(livePrefix)) {
+    const end = stored.indexOf('\n', livePrefix.length);
+    const base = stored.slice(end + 1);
+    if (end < 0 || end > 250_000 || !base.startsWith(prefix)) throw new Error('Partida em andamento corrompida.');
+    const envelope = JSON.parse(decodeStoredSave(base));
+    envelope.data.progress = JSON.parse(stored.slice(livePrefix.length, end));
+    return JSON.stringify(envelope);
+  }
   if (!stored.startsWith(prefix)) return stored; // Slots das versões anteriores.
   if (stored.length > maxBytes) throw new Error('Save armazenado muito grande.');
   try {

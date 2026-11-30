@@ -226,7 +226,7 @@ describe('mundo ativo, copa e carreira', () => {
     expect(next.career.systems.cup.status).toBe('deferred');
     expect(Object.keys(next.progress!.lineups!)).toHaveLength(20);
     const team = c.league.teams[0];
-    const lineup = autoPickLineup(team);
+    const lineup = autoPickLineup(team, undefined, false, true, true);
     const previousBench = team.squad.filter((p) => !lineup.starterIds.includes(p.id) && !p.injury && !p.discipline.suspendedMatches).map((p) => p.id).sort();
     expect(next.progress!.lineups![team.id]).toEqual({ ...lineup, substituteIds: previousBench });
   });

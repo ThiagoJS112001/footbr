@@ -4,10 +4,12 @@ import { addFinance, type Career } from './career';
 import { allCups } from './cup';
 import type { CoachBet, CoachProfile, CoachStint } from './types';
 import { completedRounds, ownTeam, worldLeagues, worldTeams } from './world';
+import { leagueDefinition, seasonDays } from './leagueCatalog';
 
 export const minimumIntegrity = 15;
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
-export const careerWeek = (career: Career) => (career.season - 1) * career.league.schedule.length + completedRounds(career);
+export const careerWeek = (career: Career) => career.settings ? Math.floor(((career.season - 1) * seasonDays + career.settings.day) / 7)
+  : (career.season - 1) * career.league.schedule.length + completedRounds(career);
 export const coachSuspended = (career: Career) => coachOf(career).suspendedUntil > careerWeek(career);
 export const offeredSalary = (team: Team) => Math.round((1800 + team.reputation * 48 + (3 - team.division) * 900) / 100) * 100;
 const stint = (career: Career, teamId: string, round: number): CoachStint =>
@@ -94,7 +96,7 @@ export function coachSeasonEnd(career: Career, after: Career): Career {
   if (career.systems.board.status !== 'active') return setCoach(after, coachOf(career));
   const row = career.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
   const diff = ownTeam(career).division - ownTeam(after).division;
-  const title = row.position === 1;
+  const title = !career.settings && row.position === 1;
   const coach = updateStint(coachOf(career), (entry) => ({ ...entry, ended: career.league.schedule.length,
     movement: diff > 0 ? 'promotion' : diff < 0 ? 'relegation' : undefined, titles: title ? [...entry.titles, career.league.name] : entry.titles }));
   const academyPlayers = new Set(ownTeam(career).squad.filter((player) => player.age <= 21 && player.academyClubId).map((player) => player.id));
@@ -108,7 +110,8 @@ export function coachSeasonEnd(career: Career, after: Career): Career {
 }
 
 export function jobRequirements(team: Team) {
-  return { reputation: Math.max(10, team.reputation - (team.division === 1 ? 20 : 32)),
+  const strength = leagueDefinition(team.leagueId)?.strength ?? 65;
+  return { reputation: Math.max(10, team.reputation - (team.division === 1 ? 20 : 32) + Math.max(0, strength - 65) / 4),
     integrity: team.reputation >= 75 ? 65 : team.reputation >= 60 ? 32 : minimumIntegrity };
 }
 
@@ -125,18 +128,24 @@ export function coachJobs(career: Career): Team[] {
   const employed = career.systems.board.status === 'active';
   if (employed && (completedRounds(career) < 4 || coach.reputation < 40)) return [];
   const changed = career.systems.jobs.at(-1);
-  if (employed && changed?.season === career.season && completedRounds(career) - changed.round < 4) return [];
-  const recently = new Set(career.systems.jobs.filter((job) => job.season === career.season && completedRounds(career) - job.round < 3)
+  const since = (job: NonNullable<typeof changed>) => career.settings && job.day !== undefined ? (career.settings.day - job.day) / 7 : completedRounds(career) - job.round;
+  if (employed && changed?.season === career.season && since(changed) < 4) return [];
+  const recently = new Set(career.systems.jobs.filter((job) => job.season === career.season && since(job) < 3)
     .flatMap((job) => [job.fromId, job.toId]));
-  const lowestDivision = Math.max(...worldTeams(career).map((team) => team.division));
-  return worldLeagues(career).flatMap((league) => league.teams.filter((team) => {
+  const lowestDivision = Math.max(...worldLeagues(career).map((league) => league.teams[0].division));
+  const recoveryReputation = career.settings ? Math.min(...worldLeagues(career).flatMap((league) => league.teams.map((team) => team.reputation))) + 4 : 54;
+  const experience = career.settings ? Math.min(8, coach.stints.reduce((sum, entry) => sum + entry.games + entry.titles.length * 12, 0) / 12) : 0;
+  const candidates = worldLeagues(career).flatMap((league) => league.teams.filter((team) => {
     const criteria = jobRequirements(team);
     const row = league.standings.find((standing) => standing.teamId === team.id)!;
     return team.id !== career.selectedTeamId && !recently.has(team.id)
-      && coach.integrity >= criteria.integrity && (coach.reputation >= criteria.reputation || (!employed && team.division === lowestDivision && team.reputation < 55))
-      && (coach.integrity >= 30 || team.division === lowestDivision && team.reputation < 60)
-      && (!employed || row.position >= 12 || team.reputation >= ownTeam(career).reputation + 5);
-  })).sort((a, b) => employed ? b.reputation - a.reputation || a.id.localeCompare(b.id) : a.reputation - b.reputation || a.id.localeCompare(b.id)).slice(0, 3);
+      && (coach.integrity >= criteria.integrity && coach.reputation + experience >= criteria.reputation
+        || !employed && (career.settings ? team.reputation <= recoveryReputation : team.division === lowestDivision && team.reputation < 55 && coach.integrity >= criteria.integrity))
+      && (coach.integrity >= 30 || (career.settings ? team.reputation <= recoveryReputation : team.division === lowestDivision && team.reputation < 60))
+      && (!employed || row.position >= Math.ceil(league.teams.length * .6) || team.reputation >= ownTeam(career).reputation + 5);
+  })).sort((a, b) => employed ? b.reputation - a.reputation || a.id.localeCompare(b.id) : a.reputation - b.reputation || a.id.localeCompare(b.id));
+  const foreign = career.settings && candidates.find((team) => team.countryId !== ownTeam(career).countryId);
+  return foreign && !candidates.slice(0, 3).includes(foreign) ? [...candidates.slice(0, 2), foreign] : candidates.slice(0, 3);
 }
 
 export function coachBetFixtures(career: Career) {
@@ -178,7 +187,7 @@ export function progressCoach(before: Career, after: Career): Career {
   // Legacy careers need a clock from before the round to receive that week's payment.
   if (!after.systems.coach) coach = { ...coach, lastWeek: careerWeek(before) };
   const elapsed = Math.max(0, week - coach.lastWeek);
-  if (!elapsed) return after;
+  if (!elapsed && (!after.settings || !coach.bets.some((bet) => bet.status === 'pending'))) return after;
   const employed = before.systems.board.status === 'active';
   const wages = employed ? coachOf(before).salary * elapsed : 0;
   let next = wages && before.systems.coach ? addFinance(after, before.selectedTeamId!, completedRounds(after), 'Salário da comissão técnica', -wages) : after;

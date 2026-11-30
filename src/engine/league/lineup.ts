@@ -4,6 +4,7 @@ import type { Team } from '../models/Team.ts';
 import { calculateOverall } from '../generators/player.ts';
 import { leagueConfig } from './config.ts';
 import { playerTrait } from '../models/personality.ts';
+import { adaptationThreshold, positionFit } from '../models/positionCompatibility.ts';
 
 export class LineupUnavailableError extends Error {}
 
@@ -61,11 +62,11 @@ export function validateLineup(team: Team, lineup: Lineup, allowUnavailable = fa
   if (lineup.starterIds.length !== 11 || new Set(ids).size !== ids.length) throw new Error('Selecione 11 titulares diferentes.');
   if (!['defensive', 'balanced', 'attacking'].includes(lineup.tactic.style)
     || !['low', 'medium', 'high'].includes(lineup.tactic.markingIntensity)) throw new Error('Tática inválida.');
+  if (Object.keys(lineup.positions ?? {}).some((id) => !lineup.starterIds.includes(id))) throw new Error('Somente titulares podem ocupar posições em campo.');
   const occupied = lineup.starterIds.map((id) => {
     const player = team.squad.find((p) => p.id === id);
     const position = lineup.positions?.[id] ?? player?.primaryPosition;
     if (!player || !allowUnavailable && (player.injury || player.discipline.suspendedMatches > 0)) throw new Error('Há um titular indisponível. Revise a escalação.');
-    if (position !== player.primaryPosition && position !== player.secondaryPosition) throw new Error('Jogador fora de sua posição.');
     return position;
   });
   for (const position of slots) {
@@ -79,21 +80,44 @@ export function validateLineup(team: Team, lineup: Lineup, allowUnavailable = fa
   }
 }
 
+/** Respeita a ordem salva dentro de uma função repetida, como as duas vagas de zagueiro. */
+export function lineupSlotIds(lineup: Lineup, squad: readonly Player[]): (string | null)[] {
+  const occupied = lineup.starterIds.map((id) => ({ id, position: lineup.positions?.[id] ?? squad.find((p) => p.id === id)?.primaryPosition }));
+  return formationSlots(lineup.tactic.formation).map((position) => {
+    const index = occupied.findIndex((entry) => entry.position === position);
+    return index < 0 ? null : occupied.splice(index, 1)[0].id;
+  });
+}
+
+export function placementScore(player: Player, position: PlayerPosition, readiness = 1): number {
+  const { compatibility, effective } = positionFit(player, position);
+  const natural = compatibility === 100 ? position === 'GK' ? 130 : 6 : 0;
+  const familiarity = player.secondaryPosition === position && compatibility >= adaptationThreshold ? playerTrait(player) === 'versatile' ? 4 : 2 : 0;
+  return effective * readiness + natural + familiarity - (compatibility < adaptationThreshold ? 105 : 0);
+}
+
 /** Atribuição ótima de jogadores a posições (algoritmo Húngaro retangular). */
-export function autoPickLineup(team: Team, preferred?: Lineup, considerFitness = false, personality = true): Lineup {
+export function autoPickLineup(team: Team, preferred?: Lineup, considerFitness = false, personality = true, legacy = !personality, retainUnavailable = false): Lineup {
   const slots = formationSlots(team.defaultTactic.formation);
-  const players = team.squad.filter((player) => player.injury === null && player.discipline.suspendedMatches === 0)
+  const players = team.squad.filter((player) => player.injury === null && player.discipline.suspendedMatches === 0
+    || retainUnavailable && preferred?.starterIds.includes(player.id))
     .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   if (players.length < slots.length) throw new LineupUnavailableError(`${team.name}: menos de 11 jogadores disponíveis.`);
-  const costs = slots.map((position) => players.map((player) => {
-    const versatile = personality && playerTrait(player) === 'versatile';
-    const factor = player.primaryPosition === position ? versatile ? .98 : 1 : player.secondaryPosition === position ? versatile ? .98 : leagueConfig.secondaryPositionFactor : 0;
+  const previousSlots = preferred ? lineupSlotIds(preferred, team.squad) : [];
+  const costs = slots.map((position, index) => players.map((player) => {
     const keep = preferred?.starterIds.includes(player.id) && (preferred.positions?.[player.id] ?? player.primaryPosition) === position;
     const readiness = considerFitness ? .65 + player.fitness * .0035 : 1;
+    if (!legacy) {
+      const selected = preferred?.starterIds.includes(player.id) ? 10000 : 0;
+      const sameSlot = keep && previousSlots[index] === player.id ? 1 : 0;
+      return -placementScore(player, position, readiness) - selected - (keep ? 1000 : 0) - sameSlot;
+    }
+    const versatile = personality && playerTrait(player) === 'versatile';
+    const factor = player.primaryPosition === position ? versatile ? .98 : 1 : player.secondaryPosition === position ? versatile ? .98 : leagueConfig.secondaryPositionFactor : 0;
     return factor === 0 ? leagueConfig.unavailableCost : -calculateOverall(player.attributes, position) * factor * readiness - (keep ? 1000 : 0);
   }));
   const chosen = minimumCostAssignment(costs);
-  if (chosen.some((column, row) => costs[row][column] === leagueConfig.unavailableCost)) {
+  if (legacy && chosen.some((column, row) => costs[row][column] === leagueConfig.unavailableCost)) {
     throw new LineupUnavailableError(`${team.name}: não há jogadores elegíveis para todas as posições.`);
   }
   const starterIds = chosen.map((column) => players[column].id);

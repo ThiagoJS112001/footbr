@@ -1,6 +1,6 @@
 import { worldTeams } from '../../engine/career/world';
 import type { Player, PlayerPosition, Team } from '../../engine/models';
-import { askingPrice, isWindowOpen } from '../../engine/career/career';
+import { askingPrice, tradeOpen } from '../../engine/career/career';
 import { careerOf, useGameStore } from '../store/gameStore';
 import { useUiStore } from '../store/uiStore';
 import { Panel } from '../components/Panel';
@@ -8,9 +8,10 @@ import { PageHeader } from '../components/PageHeader';
 import { DataTable } from '../components/DataTable';
 import { currency, positionLabels } from '../utils';
 import styles from '../App.module.css';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { TransferOffer } from '../../engine/career/types';
-import { activeLoan, loanAvailability, loanFee, signingInterest } from '../../engine/career/market';
+import { activeLoan, canSell, loanAvailability, loanFee, signingInterest } from '../../engine/career/market';
+import { countries, countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
 import { PlayerTraitBadge } from '../components/PlayerTraitBadge';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { ClubBadge } from '../components/ClubBadge';
@@ -63,18 +64,18 @@ function ReceivedOffers({ offers, clubs, team, open }: { offers: TransferOffer[]
             return club && <span className={styles.tableClub}><ClubBadge name={club.name} image={club.identity?.facts.image} />{club.name}</span>;
           } },
           { id: 'amount', label: 'Proposta', sortValue: (row) => row.amount, render: (row) => <strong className={styles.accent}>{currency(row.amount)}</strong> },
-          { id: 'expires', label: 'Validade', sortValue: (row) => row.expiresRound, render: (row) => `Rodada ${row.expiresRound}` },
+          { id: 'expires', label: 'Validade', sortValue: (row) => row.expiresRound, render: (row) => `${team.countryId ? 'Semana' : 'Rodada'} ${row.expiresRound}` },
           { id: 'action', label: '', render: (row) => <button type="button" className={styles.secondaryButton} aria-label={`Analisar proposta por ${row.playerName}`}
             aria-haspopup="dialog" onClick={() => setOfferId(row.id)}><Icon name="eye" size={15} />Analisar</button> },
         ]} />
     </Panel>
     {offer && <OfferDialog key={offer.id} offer={offer} player={players.get(offer.playerId)}
-      buyer={buyers.get(offer.buyerId)} open={open} onClose={() => setOfferId(undefined)} />}
+      buyer={buyers.get(offer.buyerId)} open={open} international={!!team.countryId} onClose={() => setOfferId(undefined)} />}
   </>;
 }
 
-function OfferDialog({ offer, player, buyer, open, onClose }: {
-  offer: TransferOffer; player?: Player; buyer?: Team; open: boolean; onClose: () => void;
+function OfferDialog({ offer, player, buyer, open, international, onClose }: {
+  offer: TransferOffer; player?: Player; buyer?: Team; open: boolean; international: boolean; onClose: () => void;
 }) {
   const respondOffer = useGameStore((state) => state.respondOffer);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -112,7 +113,7 @@ function OfferDialog({ offer, player, buyer, open, onClose }: {
         {buyer && <div className={views.marketIdentity}><ClubBadge name={buyer.name} image={buyer.identity?.facts.image} /><span><strong>{buyer.name}</strong><small>Clube interessado</small></span></div>}
         <dl className={views.marketFacts}>
           <div><dt>Valor da proposta</dt><dd>{currency(offer.amount)}</dd></div>
-          <div><dt>Validade</dt><dd>Antes do jogo da rodada {offer.expiresRound}</dd></div>
+          <div><dt>Validade</dt><dd>{international ? `Semana ${offer.expiresRound} do calendário` : `Antes do jogo da rodada ${offer.expiresRound}`}</dd></div>
           <div><dt>Tipo</dt><dd>Compra definitiva</dd></div>
         </dl>
       </section>
@@ -144,11 +145,14 @@ export function Market({ team }: { team: Team }) {
   const state = useGameStore();
   const { league, freeAgents, currentRound, buy, sell, systems, navigate } = state;
   const career = careerOf(state);
-  const clubs = worldTeams(career);
-  const allPlayers = [...clubs.flatMap((t) => t.squad), ...freeAgents];
+  const clubs = useMemo(() => worldTeams(careerOf(useGameStore.getState())), [league, state.otherLeague, state.extraLeague, state.additionalLeagues]);
+  const byId = useMemo(() => new Map(clubs.map((club) => [club.id, club])), [clubs]);
+  const allPlayers = useMemo(() => [...clubs.flatMap((t) => t.squad), ...freeAgents], [clubs, freeAgents]);
+  const onLoanIds = useMemo(() => new Set(systems.loans.filter((loan) => loan.status === 'active').map((loan) => loan.playerId)), [systems.loans]);
   const deal = useUiStore((s) => s.marketDealType);
   const negotiationRef = useRef<HTMLElement>(null);
   const { marketPosition: position, marketSearch: search, marketSource: source, marketSelected: selected, marketOffer: offer, marketSalary: salary, marketYears: years, marketAge: age, marketClub: clubId } = useUiStore();
+  const { marketCountry: country, marketLeague: leagueId, marketStrength: strength, marketMaxValue: maxValue, marketAvailable: available, marketProspects: prospects } = useUiStore();
   const [tab, setTab] = useState<(typeof marketTabs)[number]['label']>(selected ? 'Minhas negociações' : 'Buscar jogadores');
   const setPosition = (value: PlayerPosition | 'all') => useUiStore.setState({ marketPosition: value });
   const setSearch = (value: string) => useUiStore.setState({ marketSearch: value });
@@ -162,16 +166,19 @@ export function Market({ team }: { team: Team }) {
     negotiationRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     negotiationRef.current?.focus({ preventScroll: true });
   }, [selected, tab]);
-  const open = isWindowOpen(currentRound);
-  const candidates = source === 'own' ? team.squad : source === 'free' ? freeAgents : source === 'watch' ? allPlayers.filter((p) => systems.watchlist.some((w) => w.playerId === p.id)) : source === 'loans' ? allPlayers.filter((p) => loanAvailability(career, p) === null) : clubs.filter((t) => t.id !== team.id).flatMap((t) => t.squad);
+  const open = tradeOpen(career, currentRound);
+  const candidates = source === 'own' ? team.squad : source === 'free' ? freeAgents : source === 'watch' ? allPlayers.filter((p) => systems.watchlist.some((w) => w.playerId === p.id)) : source === 'loans' ? allPlayers.filter((p) => p.currentTeamId && loanAvailability(career, p, byId.get(p.currentTeamId)) === null) : clubs.filter((t) => t.id !== team.id).flatMap((t) => t.squad);
   const query = search.trim().toLocaleLowerCase('pt-BR');
   const ageRange = ageRanges.find((range) => range.label === age);
-  const hasFilters = source !== 'market' || position !== 'all' || !!query || !!ageRange || clubId !== 'all';
-  const rows = hasFilters ? candidates.filter((p) => (position === 'all' || p.primaryPosition === position)
+  const matchesRegion = (id: string | null) => (country === 'all' || byId.get(id!)?.countryId === country) && (leagueId === 'all' || byId.get(id!)?.leagueId === leagueId);
+  const hasFilters = source !== 'market' || position !== 'all' || !!query || !!ageRange || clubId !== 'all' || country !== 'all' || leagueId !== 'all' || strength > 0 || maxValue > 0 || available || prospects;
+  const rows = hasFilters ? candidates.filter((p) => (position === 'all' || p.primaryPosition === position) && matchesRegion(p.currentTeamId)
     && (!ageRange || (p.age >= ageRange.min && p.age <= ageRange.max))
+    && p.overall >= strength && (!maxValue || p.marketValue <= maxValue) && (!prospects || p.age <= 21 && (p.potential ?? p.overall) >= p.overall + 8)
+    && (!available || !p.currentTeamId || !onLoanIds.has(p.id) && canSell(byId.get(p.currentTeamId)!, p))
     && (clubId === 'all' || p.currentTeamId === clubId) && p.name.toLocaleLowerCase('pt-BR').includes(query)) : [];
   const candidateClubs = new Set(candidates.map((p) => p.currentTeamId));
-  const clubOptions = clubs.filter((club) => candidateClubs.has(club.id)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const clubOptions = clubs.filter((club) => candidateClubs.has(club.id) && matchesRegion(club.id)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const player = candidates.find((p) => p.id === selected);
   const choose = (p: Player) => { setSelected(p.id); setOffer(p.currentTeamId ? askingPrice(p) : 0); setSalary(signingInterest(p, team, clubs.find((t) => t.id === p.currentTeamId)).salary); useUiStore.setState({ marketDealType: source === 'loans' ? 'loan' : 'buy' }); setTab('Minhas negociações'); };
   const ownPlayer = player?.currentTeamId === team.id;
@@ -191,7 +198,7 @@ export function Market({ team }: { team: Team }) {
   const activeLoans = systems.loans.filter((item) => item.status === 'active' && (item.toId === team.id || item.fromId === team.id));
   const transfers = systems.transfers.filter((item) => item.fromId === team.id || item.toId === team.id).slice(-8).reverse();
   return <>
-    <PageHeader eyebrow="NEGOCIAÇÕES E TRANSFERÊNCIAS" title="Mercado" description={`Saldo: ${currency(team.budget)} · Janela ${open ? 'aberta' : 'fechada'} · Rodadas 1–4 e 20–23`} />
+    <PageHeader eyebrow="NEGOCIAÇÕES E TRANSFERÊNCIAS" title="Mercado" description={`Saldo: ${currency(team.budget)} · Janela ${open ? 'aberta' : 'fechada'}${career.settings ? ` · ${league?.name}` : ' · Rodadas 1–4 e 20–23'}`} />
     <div className={`${views.tabs} ${views.marketTabs}`} role="group" aria-label="Seções do mercado">
       {marketTabs.map(({ label, icon }) => <button key={label} className={tab === label ? styles.primaryButton : styles.secondaryButton} aria-pressed={tab === label} onClick={() => setTab(label)}>
         <Icon name={icon} size={18} />{label}{label === 'Propostas recebidas' && pendingOffers.length > 0 && <span className={views.marketCount} aria-hidden="true">{pendingOffers.length}</span>}
@@ -203,14 +210,24 @@ export function Market({ team }: { team: Team }) {
     {watchAlerts.length > 0 && <Panel title="Novidades dos observados" icon="market"><ul className={styles.compactList}>{watchAlerts.map((a) => <li key={a.id}><span>{a.text}<small>Comparação com o momento em que entrou na lista.</small></span><button className={styles.textButton} onClick={() => state.watchPlayer(a.id)}>Deixar de observar</button></li>)}</ul></Panel>}
     <section className={styles.panel}>
       <div className={styles.controls}>
+        {career.settings && <>
+          <label className={styles.filterLabel}>País do clube<select value={country} onChange={(e) => useUiStore.setState({ marketCountry: e.target.value, marketLeague: 'all', marketClub: 'all' })}><option value="all">Todos</option>{Object.entries(countries).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}</select></label>
+          <label className={styles.filterLabel}>Campeonato<select value={leagueId} onChange={(e) => useUiStore.setState({ marketLeague: e.target.value, marketClub: 'all' })}><option value="all">Todos</option>{leagueCatalog.filter((entry) => country === 'all' || entry.country === country).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{career.settings!.activeLeagueIds.includes(entry.id) ? '' : ' · Segundo plano'}</option>)}</select></label>
+        </>}
         <label className={styles.filterLabel}>Lista<select value={source} onChange={(e) => { setSource(e.target.value); setSelected(null); useUiStore.setState({ marketClub: 'all' }); }}><option value="market">Jogadores de outros clubes</option><option value="own">Meu elenco · vender</option><option value="free">Sem clube</option><option value="watch">Observados ({systems.watchlist.length})</option><option value="loans">Disponíveis por empréstimo</option></select></label>
         <label className={styles.filterLabel}>Posição<select value={position} onChange={(e) => setPosition(e.target.value as PlayerPosition | 'all')}><option value="all">Todas</option>{Object.entries(positionLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>
         <label className={styles.filterLabel}>Faixa etária<select value={age} onChange={(e) => useUiStore.setState({ marketAge: e.target.value })}><option value="all">Todas</option>{ageRanges.map(({ label }) => <option key={label}>{label}</option>)}</select></label>
         <label className={styles.filterLabel}>Clube<select value={clubId} onChange={(e) => useUiStore.setState({ marketClub: e.target.value })}><option value="all">Todos</option>{clubOptions.map((club) => <option key={club.id} value={club.id}>{club.name}</option>)}</select></label>
         <label className={styles.filterLabel}>Buscar jogador<input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nome do jogador" /></label>
+        {career.settings && <>
+          <label className={styles.filterLabel}>Força mínima<input type="number" min={0} max={99} value={strength || ''} onChange={(e) => useUiStore.setState({ marketStrength: Math.max(0, Math.min(99, Number(e.target.value))) })} /></label>
+          <label className={styles.filterLabel}>Valor máximo (R$)<input type="number" min={0} step={1000} value={maxValue || ''} onChange={(e) => useUiStore.setState({ marketMaxValue: Math.max(0, Number(e.target.value)) })} /></label>
+          <label className={styles.filterLabel}><input type="checkbox" checked={available} onChange={(e) => useUiStore.setState({ marketAvailable: e.target.checked })} />Disponíveis para negociar</label>
+          <label className={styles.filterLabel}><input type="checkbox" checked={prospects} onChange={(e) => useUiStore.setState({ marketProspects: e.target.checked })} />Jovens promessas</label>
+        </>}
         <button className={styles.secondaryButton} onClick={() => navigate('compare')}>Comparar jogadores</button>
       </div>
-      {!hasFilters ? <p className={styles.tableNote}>Use um filtro ou digite um nome para buscar jogadores.</p> : <DataTable key={`${source}-${position}-${age}-${clubId}-${search}`} caption="Jogadores no mercado" pageSize={20} rows={rows} getRowId={(p) => p.id} initialSort={{ id: 'price', direction: 'asc' }} columns={[
+      {!hasFilters ? <p className={styles.tableNote}>Use um filtro ou digite um nome para buscar jogadores.</p> : <DataTable key={`${source}-${position}-${age}-${clubId}-${search}-${country}-${leagueId}-${strength}-${maxValue}-${available}-${prospects}`} caption="Jogadores no mercado" pageSize={20} rows={rows} getRowId={(p) => p.id} initialSort={{ id: 'price', direction: 'asc' }} columns={[
         { id: 'name', label: 'Jogador', sortValue: (p) => p.name, render: (p) => <button className={styles.textButton} onClick={() => choose(p)}>{p.name}</button> },
         { id: 'position', label: 'Pos.', render: (p) => positionLabels[p.primaryPosition] },
         { id: 'age', label: 'Idade', sortValue: (p) => p.age, render: (p) => p.age },
@@ -218,8 +235,8 @@ export function Market({ team }: { team: Team }) {
         { id: 'trait', label: 'Perfil', render: (p) => <PlayerTraitBadge player={p} /> },
         { id: 'price', label: source === 'own' ? 'Oferta de venda' : 'Preço pedido', sortValue: (p) => p.currentTeamId ? source === 'own' ? p.marketValue * 0.85 : askingPrice(p) : 0, render: (p) => currency(p.currentTeamId ? source === 'own' ? Math.round(p.marketValue * 0.85 / 1000) * 1000 : askingPrice(p) : 0) },
         { id: 'club', label: 'Clube', render: (p) => {
-          const club = clubs.find((t) => t.id === p.currentTeamId);
-          return club ? <span className={styles.tableClub}><ClubBadge name={club.name} image={club.identity?.facts.image} />{club.name}</span> : 'Sem clube';
+          const club = p.currentTeamId ? byId.get(p.currentTeamId) : undefined;
+          return club ? <span className={styles.tableClub}><ClubBadge name={club.name} image={club.identity?.facts.image} /><span>{club.name}{club.countryId && <small className={styles.muted}> · {countryOf(club.countryId).name}</small>}</span></span> : 'Sem clube';
         } },
       ]} />}
     </section>
@@ -243,7 +260,7 @@ export function Market({ team }: { team: Team }) {
     <Panel title="Movimentações recentes" icon="history" className={views.surface}
       action={<button className={styles.textButton} onClick={() => navigate('history')}>Ver movimentações do mercado <Icon name="arrow" size={15} /></button>}>
       {transfers.length ? <ul className={styles.compactList}>{transfers.map((item) => <li key={item.id}>
-        <span><strong>{item.playerName}</strong><small>{item.fromName} → {item.toName} · Rodada {item.round}</small></span><strong>{currency(item.fee)}</strong>
+        <span><strong>{item.playerName}</strong><small>{item.fromName} → {item.toName} · {team.countryId ? 'Semana' : 'Rodada'} {item.round}</small></span><strong>{currency(item.fee)}</strong>
       </li>)}</ul> : <p className={styles.tableNote}>Nenhuma transferência registrada para o clube.</p>}
     </Panel>
     </div>}

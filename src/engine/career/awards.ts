@@ -19,7 +19,7 @@ const playerInfo = (player: Player): AwardPlayer => ({ playerId: player.id, play
 export function captureAwardsContext(career: Career): Career {
   const prior = career.systems.awardsContext;
   const current = prior?.season === career.season ? prior : undefined;
-  const teams = worldTeams(career);
+  const teams = career.settings ? worldLeagues(career).flatMap((league) => league.teams) : worldTeams(career);
   const players = new Map(current?.players.map((player) => [player.playerId, player]));
   for (const player of [...teams.flatMap((team) => team.squad), ...career.freeAgents]) {
     if (!players.has(player.id)) players.set(player.id, playerInfo(player));

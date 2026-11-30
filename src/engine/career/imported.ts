@@ -17,7 +17,7 @@ function mappedPosition(raw: string | null, counts: Map<string, number>): Player
   return options[i % options.length];
 }
 function hash(text: string, seed: number) { let value = seed; for (const char of text) value = Math.imul(value ^ char.charCodeAt(0), 16777619) >>> 0; return value; }
-function importedTeam(club: CatalogClub, base: Team, snapshot: CatalogSnapshot, seed: number, config: SimulationConfig, year: number): Team {
+export function importedTeam(club: CatalogClub, base: Team, snapshot: Pick<CatalogSnapshot, 'id' | 'assignments'>, seed: number, config: SimulationConfig, year: number): Team {
   const id = `import-${snapshot.id}-${club.id}`;
   const rng = createRng(hash(club.id, seed));
   const counts = new Map<string, number>();

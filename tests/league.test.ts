@@ -128,7 +128,9 @@ describe('escalação automática', () => {
     expect([...lineup.starterIds, ...lineup.substituteIds]).not.toContain(keepers[0].id);
     expect([...lineup.starterIds, ...lineup.substituteIds]).not.toContain(keepers[1].id);
     keepers[2].discipline.suspendedMatches = 1;
-    expect(() => autoPickLineup(team)).toThrow(LineupUnavailableError);
+    const emergency = autoPickLineup(team);
+    expect(team.squad.find((player) => player.id === emergency.starterIds[0])?.primaryPosition).not.toBe('GK');
+    expect(() => autoPickLineup(team, undefined, false, true, true)).toThrow(LineupUnavailableError);
   });
 
   it('preserva o especialista ao alocar um jogador versátil em outra posição', () => {
@@ -219,7 +221,7 @@ describe('rodadas e temporada', () => {
     const bye = league.teams.find((team) => !playing.includes(team.id))!;
     bye.squad[0].discipline.suspendedMatches = 1;
     const forfeiting = league.teams.find((team) => team.id === playing[0])!;
-    for (const player of forfeiting.squad) if (player.primaryPosition === 'GK') player.discipline.suspendedMatches = 1;
+    for (const player of forfeiting.squad.slice(10)) player.discipline.suspendedMatches = 1;
     const result = playRound(league, 7);
     expect(result.teams.find((team) => team.id === bye.id)!.squad[0].discipline.suspendedMatches).toBe(1);
     const match = result.schedule[0].matches[0];

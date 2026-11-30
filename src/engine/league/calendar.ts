@@ -2,7 +2,7 @@ import type { LeagueRound } from '../models/League.ts';
 import type { Match } from '../models/Match.ts';
 
 /** Método do círculo, incluindo folga quando N é ímpar; returno espelhado. */
-export function generateSchedule(teamIds: readonly string[]): LeagueRound[] {
+export function generateSchedule(teamIds: readonly string[], legs: 1 | 2 = 2): LeagueRound[] {
   if (teamIds.length < 2 || new Set(teamIds).size !== teamIds.length) {
     throw new Error('O calendário exige pelo menos dois times com IDs únicos.');
   }
@@ -26,6 +26,7 @@ export function generateSchedule(teamIds: readonly string[]): LeagueRound[] {
     firstLeg.push({ round: round + 1, matches });
     circle.splice(1, 0, circle.pop()!);
   }
+  if (legs === 1) return firstLeg;
   const secondLeg = firstLeg.map((round) => ({
     round: round.round + firstLeg.length,
     matches: round.matches.map((match) => ({

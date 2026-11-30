@@ -1,6 +1,8 @@
-import { useEffect, useState, type HTMLAttributes } from 'react';
+import { useEffect, useMemo, useState, type HTMLAttributes } from 'react';
 import type { League, MatchEvent, MatchStatistics, Player, Team } from '../../engine/models';
-import type { PlayingStyle } from '../../engine/models/Tactic';
+import type { Formation, PlayingStyle } from '../../engine/models/Tactic';
+import { formationSlots, formations } from '../../engine/league/lineup';
+import { positionFit } from '../../engine/models/positionCompatibility';
 import { playerTrait, traitInfo } from '../../engine/models/personality';
 import { matchSnapshot } from '../../engine/simulation/simulateMatch';
 import { careerOf, useGameStore } from '../store/gameStore';
@@ -14,13 +16,12 @@ import { Panel } from '../components/Panel';
 import { Icon } from '../components/Icon';
 import { Level } from '../components/ClubMetrics';
 import { TacticalPitch } from '../components/TacticalPitch';
-import { formationLabel, positionLabels } from '../utils';
+import { fitDetail, formationLabel, positionLabels } from '../utils';
 import styles from '../App.module.css';
 import css from './Match.module.css';
 
 const speeds = [1, 2, 4, 8];
 const postures: Record<PlayingStyle, string> = { defensive: 'Defensiva', balanced: 'Equilibrada', attacking: 'Ofensiva' };
-const fits = (reserve: Player, outgoing: Player) => reserve.primaryPosition === outgoing.primaryPosition || reserve.secondaryPosition === outgoing.primaryPosition;
 
 function MatchStats({ stats }: { stats: MatchStatistics }) {
   return <section className={`${styles.panel} ${css.stats}`} aria-label="Estatísticas da partida">
@@ -45,9 +46,12 @@ function MatchStats({ stats }: { stats: MatchStatistics }) {
 
 export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const state = useGameStore();
-  const { live, lastRound, lastCupRound, lastCompetition, liveCompetition, systems, paused, speed, tickMatch, togglePause, setSpeed, changeStyle, substitute, finishMatchNow, navigate } = state;
+  const { live, lastRound, lastCupRound, lastCompetition, liveCompetition, systems, paused, speed, tickMatch, togglePause, setSpeed,
+    changeStyle, changeFormation, moveOnPitch, substitute, finishMatchNow, navigate } = state;
   const career = careerOf(state);
-  const teams = new Map(competitionTeams(career).map((club) => [club.id, club]));
+  const teams = useMemo(() => new Map(competitionTeams(careerOf(useGameStore.getState())).map((club) => [club.id, club])),
+    [league, state.otherLeague, state.extraLeague, state.additionalLeagues, systems.cup, systems.stateCups, systems.continentalCups]);
+  const playerNames = useMemo(() => new Map([...teams.values()].flatMap((club) => club.squad.map((p) => [p.id, p.name] as const))), [teams]);
   const competition = live ? liveCompetition : lastCompetition;
   const cup = competition === 'league' ? undefined : managedCup(career, competition);
   const [outId, setOutId] = useState('');
@@ -55,6 +59,7 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const [onlyHighlights, setOnlyHighlights] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [selectedOnPitch, setSelectedOnPitch] = useState<string | null>(null);
   const running = !!live && !paused;
   useEffect(() => {
     if (!running) return;
@@ -77,7 +82,6 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const inTechnicalView = !!live && paused;
   const walkover = !!match.forfeitTeamIds?.length;
   const clock = live && !walkover ? `${minute}′ · ${paused ? 'Pausado' : minute <= 45 ? '1º tempo' : '2º tempo'}` : walkover ? 'Encerrado · W.O.' : '90′ · Encerrado';
-  const playerNames = new Map([...teams.values()].flatMap((club) => club.squad.map((p) => [p.id, p.name] as const)));
   const name = (id: string) => playerNames.get(id) ?? 'Jogador transferido';
   const describe = (event: MatchEvent) => event.type === 'goal' ? `Gol de ${event.playerName ?? name(event.playerId)}!`
     : event.type === 'card' ? `${event.card === 'red' ? 'Cartão vermelho' : 'Cartão amarelo'} · ${name(event.playerId)}`
@@ -89,41 +93,74 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   ].sort((a, b) => b.minute - a.minute);
 
   const outgoing = side?.active.find((p) => p.id === outId);
-  const compatibleBench = outgoing ? side?.bench.filter((p) => fits(p, outgoing)) ?? [] : [];
+  const reserves = side?.bench ?? [];
   const canSubstitute = !!session && !!side && side.substitutions < session.config.maxSubstitutions;
-  const draggedPlayer = canSubstitute ? side.bench.find((p) => p.id === draggedId) : undefined;
+  const draggedReserve = canSubstitute ? reserves.find((p) => p.id === draggedId) : undefined;
   const formation = side?.team.lineup.tactic.formation;
-  const slotIds = [...((isHome ? session?.initialHomeLineup : session?.initialAwayLineup)?.starterIds ?? [])];
-  for (const event of match.events) {
-    if (event.type !== 'substitution' || event.teamId !== team.id) continue;
-    const index = slotIds.indexOf(event.playerOutId);
-    if (index >= 0) slotIds[index] = event.playerInId;
-  }
-  const playersOnPitch = slotIds.map((id) => side?.active.find((p) => p.id === id));
+  const slots = formation ? formationSlots(formation) : [];
+  const playersOnPitch = (side?.slotIds ?? []).map((id) => {
+    const player = side?.active.find((p) => p.id === id);
+    return player && side ? { ...player, primaryPosition: side.naturalPositions[player.id] } : undefined;
+  });
+  const draggedStarter = playersOnPitch.find((player) => player?.id === draggedId);
+  const selectedSlot = playersOnPitch.findIndex((player) => !!player && player.id === selectedOnPitch);
   const otherMatches = matches.filter((m) => m.id !== match.id);
   const replacePlayer = (outgoingId: string, incomingId: string) => {
     substitute(outgoingId, incomingId);
     setOutId('');
     setInId('');
   };
-  const dropOnStarter = (index: number): HTMLAttributes<HTMLDivElement> => {
+  const selectSlot = (index: number) => {
+    if (selectedSlot >= 0 && selectedSlot !== index) {
+      moveOnPitch(selectedOnPitch!, index);
+      setSelectedOnPitch(null);
+    } else setSelectedOnPitch(selectedSlot === index ? null : playersOnPitch[index]?.id ?? null);
+  };
+  const previewPlayer = (index: number): Player | undefined => {
     const starter = playersOnPitch[index];
-    if (!draggedPlayer || !starter || !fits(draggedPlayer, starter)) return {};
+    return draggedStarter && draggedStarter.id !== starter?.id ? draggedStarter : starter ? draggedReserve : undefined;
+  };
+  const pitchSlotProps = (index: number): HTMLAttributes<HTMLDivElement> => {
+    const starter = playersOnPitch[index];
+    const target = previewPlayer(index);
+    const activate = () => selectSlot(index);
     return {
-      className: css.dropStarter,
-      onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; },
-      onDrop: (event) => {
+      className: target || selectedSlot === index ? css.dropStarter : undefined,
+      role: 'button',
+      tabIndex: 0,
+      'aria-pressed': selectedSlot === index,
+      onClick: activate,
+      onKeyDown: (event) => {
+        if (event.key !== ' ' && event.key !== 'Enter') return;
         event.preventDefault();
-        if (event.dataTransfer.getData('text/plain') === draggedPlayer.id) replacePlayer(starter.id, draggedPlayer.id);
-        setDraggedId(null);
+        activate();
       },
+      draggable: !!starter,
+      onDragStart: starter ? (event) => {
+        event.dataTransfer.setData('text/plain', starter.id);
+        event.dataTransfer.effectAllowed = 'move';
+        setDraggedId(starter.id);
+      } : undefined,
+      onDragEnd: () => setDraggedId(null),
+      onDragOver: target ? (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } : undefined,
+      onDrop: target ? (event) => {
+        event.preventDefault();
+        if (event.dataTransfer.getData('text/plain') === target.id) {
+          if (target === draggedStarter) moveOnPitch(target.id, index);
+          else if (starter) replacePlayer(starter.id, target.id);
+        }
+        setSelectedOnPitch(null);
+        setDraggedId(null);
+      } : undefined,
     };
   };
+  const fieldStrength = Math.round(playersOnPitch.reduce((sum, player, index) => sum + (player ? positionFit(player, slots[index]).effective : 0), 0)
+    / (side?.active.length || 1));
 
   return <div className={`${css.screen} ${inTechnicalView ? css.paused : ''}`}>
     <PageHeader eyebrow={cup ? `${cup.name} · ${cup.rounds.find((r) => r.round === round)?.name ?? ''}` : league.name}
       title={live ? paused ? 'Partida pausada' : 'Bola rolando' : 'Apito final'}
-      description={live ? paused ? 'Ajuste a postura e faça substituições antes de retomar o jogo.' : 'Acompanhe a partida em tempo real e tome decisões quando necessário.' : 'Resultados confirmados. Finanças e condição física atualizadas.'} />
+      description={live ? paused ? 'Ajuste a formação, a postura e as posições dos jogadores antes de retomar.' : 'Acompanhe a partida em tempo real e tome decisões quando necessário.' : 'Resultados confirmados. Finanças e condição física atualizadas.'} />
     {!live && <RoundReview />}
     <section className={`${styles.panel} ${css.scoreboard}`} aria-label="Placar">
       <div className={css.home}><ClubBadge name={home.name} image={home.identity?.facts.image} size="large" /><span><strong>{home.name}</strong>{isHome && <small>Você</small>}</span></div>
@@ -137,8 +174,13 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
 
     {inTechnicalView && session && side && formation && <div className={css.technical}>
       <div className={css.technicalGrid}>
-        <Panel title={`Escalação em campo · ${team.name}`} icon="shirt" action={<span className={styles.pill}>{formationLabel(formation)}</span>} className={css.pitch}>
+        <Panel title={`Escalação em campo · ${team.name}`} icon="shirt" action={<span className={styles.pill}>Força em campo {fieldStrength}</span>} className={css.pitch}>
           <div className={css.pitchControls}>
+            <label className={styles.filterLabel}>Formação
+              <select value={formation} onChange={(event) => { changeFormation(event.target.value as Formation); setSelectedOnPitch(null); }}>
+                {formations.map((item) => <option key={item} value={item}>{formationLabel(item)}</option>)}
+              </select>
+            </label>
             <label className={styles.filterLabel}>Postura em campo
               <select value={side.team.lineup.tactic.style} onChange={(event) => changeStyle(event.target.value as PlayingStyle)}>
                 {Object.entries(postures).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -146,10 +188,12 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
             </label>
             {stats && <button className={styles.secondaryButton} aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}><Icon name="trend" size={17} />{showDetails ? 'Ocultar estatísticas completas' : 'Ver estatísticas completas'}</button>}
           </div>
-          <TacticalPitch variant="match" formation={formation} players={playersOnPitch} getSlotProps={dropOnStarter} />
+          <TacticalPitch variant="match" formation={formation} players={playersOnPitch} previewPlayer={previewPlayer} getSlotProps={pitchSlotProps} />
+          <p className={css.benchHint}>{selectedSlot >= 0 ? `${fitDetail(playersOnPitch[selectedSlot]!, slots[selectedSlot])} Selecione o destino para mover o jogador.`
+            : 'Arraste ou selecione dois pontos do campo para reorganizar a equipe.'}</p>
         </Panel>
         <Panel title="Banco de reservas" icon="squad" className={css.bench}>
-          <p className={css.benchHint}>{canSubstitute ? 'Arraste um reserva sobre um titular da posição para substituir.' : 'Limite de substituições atingido.'}</p>
+          <p className={css.benchHint}>{canSubstitute ? 'Arraste um reserva sobre qualquer titular para substituir.' : 'Limite de substituições atingido.'}</p>
           <DataTable caption="Banco de reservas" rows={side.bench} getRowId={(p) => p.id}
             getRowProps={(player) => canSubstitute ? {
               draggable: true,
@@ -182,7 +226,7 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
       </Panel>}
       <form className={`${styles.panel} ${css.substitution}`} onSubmit={(event) => {
         event.preventDefault();
-        if (!canSubstitute || !outgoing || !compatibleBench.some((p) => p.id === inId)) return;
+        if (!canSubstitute || !outgoing || !reserves.some((p) => p.id === inId)) return;
         replacePlayer(outId, inId);
       }}>
         <div><h2><Icon name="market" size={21} />Substituição</h2><small>{side.substitutions}/{session.config.maxSubstitutions} usadas</small></div>
@@ -190,7 +234,10 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
           <option value="">Escolher titular</option>{side.active.map((p) => <option key={p.id} value={p.id}>{positionLabels[p.primaryPosition]} · {p.name} · {Math.round(p.fitness)}%{side.yellows[p.id] ? ' · AMARELADO' : ''}</option>)}
         </select></label>
         <label className={styles.filterLabel}>Entra<select value={inId} disabled={!outgoing} onChange={(e) => setInId(e.target.value)}>
-          <option value="">Escolher reserva</option>{compatibleBench.map((p) => <option key={p.id} value={p.id}>{p.name} · F {p.overall} · {Math.round(p.fitness)}% · {traitInfo[playerTrait(p)].label}</option>)}
+          <option value="">Escolher reserva</option>{outgoing && reserves.map((p) => {
+            const { compatibility, effective } = positionFit(p, outgoing.primaryPosition);
+            return <option key={p.id} value={p.id}>{p.name} · {positionLabels[p.primaryPosition]} · {compatibility}% · Força {Math.round(effective)} · {traitInfo[playerTrait(p)].label}</option>;
+          })}
         </select></label>
         <button className={styles.primaryButton} disabled={!outgoing || !inId || !canSubstitute}><Icon name="check" size={18} />Confirmar substituição</button>
       </form>

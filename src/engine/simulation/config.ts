@@ -21,6 +21,8 @@ export const simulationConfig = {
   onTargetMax: 0.8,
   goalOnTargetProbability: 0.24,
   keeperSensitivity: 0.004,
+  keeperLowSkillThreshold: 40,
+  keeperLowSkillSensitivity: 0.021,
   goalMin: 0.03,
   goalMax: 0.85,
   cornerAfterSave: 0.45,
@@ -66,4 +68,6 @@ export const simulationConfig = {
   midfieldAttributes: { midfield: 0.6, passing: 0.4 },
 };
 
-export type SimulationConfig = typeof simulationConfig & { personality?: boolean };
+export type SimulationConfig = typeof simulationConfig & { personality?: boolean; legacyPositions?: true; compact?: boolean };
+
+export const usesPositionCompatibility = (config: SimulationConfig) => config.personality !== false && !config.legacyPositions;

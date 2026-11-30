@@ -1,12 +1,14 @@
-import { arrangeDivisions, worldLeagues, worldTeams } from '../../engine/career/world';
+import { allWorldLeagues, arrangeDivisions, worldLeagues, worldTeams, completedRounds } from '../../engine/career/world';
+import { brasileirao2026 } from '../../data/brasileirao-2026';
+import { createImportedCareer } from '../../engine/career/imported';
 import { create } from 'zustand';
 import { autoPickLineup, LineupUnavailableError } from '../../engine/league';
-import { formationSlots, maxReserves, validateLineup } from '../../engine/league/lineup';
+import { formationSlots, lineupSlotIds, maxReserves, validateLineup } from '../../engine/league/lineup';
 import { startRound, stepRound } from '../../engine/league/season';
 import type { RoundSession } from '../../engine/league/season';
-import { changeMatchStyle, finishMatch, substitutePlayer } from '../../engine/simulation/simulateMatch';
+import { changeMatchFormation, changeMatchStyle, finishMatch, moveMatchPlayer, substitutePlayer } from '../../engine/simulation/simulateMatch';
 import type { League, Tactic } from '../../engine/models';
-import type { PlayingStyle } from '../../engine/models/Tactic';
+import type { Formation, PlayingStyle } from '../../engine/models/Tactic';
 import { buyPlayer, createCareer, nextSeason, seasonSeed, sellPlayer } from '../../engine/career/career';
 import { negotiateRenewal } from '../../engine/career/renewals';
 import { finePlayer } from '../../engine/career/discipline';
@@ -27,13 +29,17 @@ import type { LineupPreset } from '../../engine/career/preparation';
 import { assessProspect, promoteProspect, releaseProspect } from '../../engine/career/academy';
 import { takeJob } from '../../engine/career/board';
 import { resetUiPreferences } from './uiStore';
-import { decodeStoredSave, encodeStoredSave } from './saveStorage';
-import { readSlot, writeSlot } from './saveSlots';
+import { decodeStoredSave, encodeStoredLiveSave, encodeStoredSave } from './saveStorage';
+import { readSlot, readSlotData, writeSlot } from './saveSlots';
 import { simulationConfig } from '../../engine/simulation/config';
 import { completeSeasonAwards } from '../../engine/career/awards';
+import { createInternationalCareer } from '../../engine/career/international';
+import { advanceCalendar } from '../../engine/career/internationalCalendar';
+import { coachSuspended } from '../../engine/career/coach';
+import { seasonDays } from '../../engine/career/leagueCatalog';
 
 export type GameScreen = 'dashboard' | 'squad' | 'lineup' | 'match' | 'standings' | 'calendar' | 'market' | 'finances' | 'history' | 'cup' | 'academy' | 'board' | 'compare' | 'coach' | 'awards';
-export type Screen = 'menu' | 'club-selection' | 'data-import' | 'base-editor' | GameScreen;
+export type Screen = 'menu' | 'league-selection' | 'club-selection' | 'data-import' | 'base-editor' | GameScreen;
 export { saveKey } from './saveSlots';
 
 interface GameData extends Omit<Career, 'league' | 'otherLeague' | 'seed'> {
@@ -62,17 +68,19 @@ interface GameActions {
   watchPlayer: (id: string) => void;
   borrow: (id: string) => void;
   counter: (id: string, amount: number) => void;
-  startNewGame: (seed?: number) => void;
+  startNewGame: (seed?: number, leagues?: string[]) => void;
   startImportedGame: (career: Career) => void;
+  startBrasileiraoGame: () => void;
   startCustomGame: (career: Career) => void;
   selectTeam: (teamId: string) => void;
-  navigate: (screen: GameScreen | 'menu' | 'data-import' | 'base-editor') => void;
+  navigate: (screen: Exclude<Screen, 'club-selection'>) => void;
   updateTactic: (patch: Partial<Tactic>) => void;
   pickPlayer: (slot: number, playerId: string) => void;
   toggleReserve: (playerId: string, replacedId?: string) => void;
   autoLineup: () => void;
   advanceRound: () => Promise<void>;
   advanceToDecision: () => Promise<void>;
+  advanceCalendarWeek: () => Promise<void>;
   kickOff: () => void;
   tickMatch: () => void;
   finishMatchNow: () => void;
@@ -80,6 +88,8 @@ interface GameActions {
   setSpeed: (speed: number) => void;
   changeStyle: (style: PlayingStyle) => void;
   substitute: (outId: string, inId: string) => void;
+  changeFormation: (formation: Formation) => void;
+  moveOnPitch: (id: string, slot: number) => void;
   buy: (id: string, offer: number, salary: number, years: number) => void;
   sell: (id: string) => void;
   renew: (id: string, terms: RenewalTerms | null) => void;
@@ -103,7 +113,7 @@ interface GameActions {
 }
 
 export const initialGameData: GameData = {
-  source: undefined,
+  source: undefined, settings: undefined, additionalLeagues: undefined,
   league: null, otherLeague: null, extraLeague: undefined, selectedTeamId: null, currentRound: 1, seed: null, season: 1,
   screen: 'menu', isAdvancing: false, error: null, message: null, saveStatus: '',
   lineup: null, finances: [], history: [], freeAgents: [], news: [], live: null, commands: [], lastRound: null, paused: true, speed: 1,
@@ -112,16 +122,17 @@ export const initialGameData: GameData = {
 
 export function careerOf(state: GameData): Career {
   if (!state.league || !state.otherLeague || state.seed === null || !state.selectedTeamId) throw new Error('Escolha um clube primeiro.');
-  const { league, otherLeague, extraLeague, seed, selectedTeamId, season, lineup, finances, history, freeAgents, news, systems, source } = state;
-  return { league, otherLeague, extraLeague, seed, selectedTeamId, season, lineup, finances, history, freeAgents, news, systems, source };
+  const { league, otherLeague, extraLeague, additionalLeagues, settings, seed, selectedTeamId, season, lineup, finances, history, freeAgents, news, systems, source } = state;
+  return { league, otherLeague, extraLeague, additionalLeagues, settings, seed, selectedTeamId, season, lineup, finances, history, freeAgents, news, systems, source };
 }
 function replay(data: SaveData): RoundSession | null {
   if (!data.progress) return null;
   const c = data.career;
   const competition = data.progress.competition ?? 'league';
   const cup = competition === 'league' ? undefined : managedCup(c, competition);
-  const legacyEngine = data.progress.engineVersion === 1 || data.progress.engineVersion === undefined && worldTeams(c).every((t) => t.squad.every((p) => p.trait === undefined));
-  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : seasonSeed(c), { ...(c.lineup ? { [c.selectedTeamId!]: c.lineup } : {}), ...data.progress.lineups }, legacyEngine ? { ...simulationConfig, personality: false } : simulationConfig);
+  const version = data.progress.engineVersion ?? (worldTeams(c).every((t) => t.squad.every((p) => p.trait === undefined)) ? 1 : 2);
+  const config = version === 1 ? { ...simulationConfig, personality: false } : version === 2 ? { ...simulationConfig, legacyPositions: true as const } : simulationConfig;
+  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : seasonSeed(c), { ...(c.lineup ? { [c.selectedTeamId!]: c.lineup } : {}), ...data.progress.lineups }, config, c.settings ? c.selectedTeamId! : undefined);
   for (const command of data.progress.commands) {
     while ((live.games[0]?.minute ?? 90) < command.minute) live = stepRound(live);
     live = applyCommand(live, c.selectedTeamId!, command);
@@ -134,15 +145,45 @@ function applyCommand(live: RoundSession, teamId: string, command: MatchCommand)
   const games = live.games.map((game) => {
     if (game.home.team.id !== teamId && game.away.team.id !== teamId) return game;
     found = true;
-    return command.type === 'style' ? changeMatchStyle(game, teamId, command.style) : substitutePlayer(game, teamId, command.outId, command.inId);
+    switch (command.type) {
+      case 'style': return changeMatchStyle(game, teamId, command.style);
+      case 'substitution': return substitutePlayer(game, teamId, command.outId, command.inId, command.freePositioning);
+      case 'formation': return changeMatchFormation(game, teamId, command.formation);
+      case 'position': return moveMatchPlayer(game, teamId, command.playerId, command.slot);
+    }
   });
   if (!found) throw new Error('Seu clube não está nesta partida.');
   return { ...live, games };
 }
 
+function saveProgress(state: GameData): SaveData['progress'] {
+  const { live } = state;
+  if (!live) return null;
+  const lineups = Object.fromEntries([...live.games.flatMap((game) => [[game.home.team.id, game.initialHomeLineup], [game.away.team.id, game.initialAwayLineup]]),
+    ...live.forfeits.flatMap((match) => [[match.homeTeamId, match.homeLineup], [match.awayTeamId, match.awayLineup]])].filter((entry) => entry[1] !== null));
+  return { minute: live.games[0]?.minute ?? 0, commands: state.commands, competition: state.liveCompetition, lineups,
+    engineVersion: live.games[0]?.config.personality === false ? 1 : live.games[0]?.config.legacyPositions ? 2 : 3 };
+}
+
+function saveData(state: GameData, progress: SaveData['progress']): SaveData {
+  return { career: careerOf(state), progress, lastRound: state.lastRound, lastCompetition: state.lastCompetition, lastCupRound: state.lastCupRound };
+}
+
 export const useGameStore = create<GameData & GameActions>((set, get) => {
+  let liveBase: { league: League | null; systems: Career['systems']; serialized: string } | undefined;
+  let latestSave = 0;
   const fail = (error: unknown) => set({ error: error instanceof Error ? error.message : 'Não foi possível concluir a ação.' });
   const autoSave = () => get().saveGame(0);
+  const liveCommand = (create: (minute: number) => MatchCommand) => {
+    try {
+      const { live, selectedTeamId, paused, commands } = get();
+      if (!live || !selectedTeamId) return;
+      if (!paused) throw new Error('Pause a partida para ajustar a equipe.');
+      const command = create(live.games[0]?.minute ?? 0);
+      set({ live: applyCommand(live, selectedTeamId, command), commands: [...commands, command], error: null });
+      autoSave();
+    } catch (error) { fail(error); }
+  };
   const ensureIdle = (requireClub = true) => {
     if (get().live || get().isAdvancing) throw new Error('Conclua a partida antes de alterar a carreira.');
     if (requireClub && get().systems.board.status === 'dismissed') throw new Error('Escolha um novo emprego antes de gerenciar um clube.');
@@ -155,7 +196,7 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
   };
   const commitCareer = (next: Career, competition: Competition, round: number, lastLeagueRound = get().lastRound) => {
     const pending = next.league.schedule.find((r) => r.matches.some((m) => m.status !== 'finished'));
-    set({ ...next, live: null, commands: [], currentRound: pending?.round ?? next.league.schedule.length, lastRound: competition === 'league' ? round : lastLeagueRound,
+    set({ ...next, live: null, commands: [], currentRound: pending?.round ?? next.league.schedule.length, lastRound: competition === 'league' && round > 0 ? round : lastLeagueRound,
       lastCompetition: competition, lastCupRound: competition !== 'league' ? round : null, paused: true, isAdvancing: false, error: null });
     autoSave();
   };
@@ -192,12 +233,16 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
     const live = replay(data);
     resetUiPreferences();
     const pending = data.career.league.schedule.find((r) => r.matches.some((m) => m.status !== 'finished'));
-    set({ ...initialGameData, ...data.career, currentRound: pending?.round ?? 38, live, commands: data.progress?.commands ?? [], lastRound: data.lastRound,
+    set({ ...initialGameData, ...data.career, currentRound: pending?.round ?? data.career.league.schedule.length, live, commands: data.progress?.commands ?? [], lastRound: data.lastRound,
       liveCompetition: data.progress?.competition ?? 'league', lastCompetition: data.lastCompetition ?? 'league', lastCupRound: data.lastCupRound ?? null,
       screen: live ? 'match' : 'dashboard', paused: true, message: 'Carreira carregada.', saveStatus: 'Save carregado' });
   };
   return {
     ...initialGameData,
+    startBrasileiraoGame: () => {
+      try { get().startImportedGame(createImportedCareer(brasileirao2026, 2026)); }
+      catch (error) { fail(error); }
+    },
     startImportedGame: (career) => {
       try {
         if (get().live || get().isAdvancing) throw new Error('Conclua a partida antes de iniciar outra carreira.');
@@ -211,24 +256,24 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       resetUiPreferences();
       set({ ...initialGameData, ...career, screen: 'club-selection' });
     },
-    startNewGame: (providedSeed) => {
+    startNewGame: (providedSeed, leagues) => {
       try {
         if (get().live) throw new Error('Conclua a partida antes de iniciar outra carreira.');
         const seed = providedSeed ?? crypto.getRandomValues(new Uint32Array(1))[0];
         resetUiPreferences();
-        set({ ...initialGameData, ...createCareer(seed, true), screen: 'club-selection' });
+        set({ ...initialGameData, ...(leagues ? createInternationalCareer(seed, leagues) : createCareer(seed, true)), screen: 'club-selection' });
       } catch (error) { fail(error); }
     },
     selectTeam: (teamId) => {
       if (get().screen !== 'club-selection') return;
-      const { league, otherLeague, extraLeague } = get();
+      const { league, otherLeague, extraLeague, additionalLeagues, settings } = get();
       if (!league || !otherLeague) return;
-      const divisions = worldLeagues({ league, otherLeague, extraLeague });
-      const own = divisions.find((l) => l.teams.some((t) => t.id === teamId));
+      const world = { league, otherLeague, extraLeague, additionalLeagues, settings };
+      const own = worldLeagues(world).find((l) => l.teams.some((t) => t.id === teamId));
       if (!own) return;
       const team = own.teams.find((t) => t.id === teamId)!;
       try {
-        const career = careerOf({ ...get(), ...arrangeDivisions(divisions, own), selectedTeamId: teamId,
+        const career = careerOf({ ...get(), ...arrangeDivisions(allWorldLeagues(world), own), selectedTeamId: teamId,
           finances: [{ teamId, season: 1, round: 0, description: 'Saldo inicial', amount: 0, balance: team.budget }],
           news: [`Você assumiu o comando de ${team.name}.`] });
         const systems = { ...createSystems(career), cup: career.systems.cup };
@@ -239,7 +284,8 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       } catch (error) { fail(error); }
     },
     navigate: (screen) => {
-      if (screen !== 'menu' && screen !== 'data-import' && screen !== 'base-editor' && (!get().league || !get().selectedTeamId)) return;
+      if (screen === 'league-selection' && (get().live || get().isAdvancing)) return;
+      if (screen !== 'menu' && screen !== 'data-import' && screen !== 'base-editor' && screen !== 'league-selection' && (!get().league || !get().selectedTeamId)) return;
       if (screen === 'awards' && !get().live && !get().isAdvancing) {
         const prior = careerOf(get());
         if (!seasonComplete(prior)) return;
@@ -266,9 +312,14 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         formationSlots(tactic.formation);
         if (!['defensive', 'balanced', 'attacking'].includes(tactic.style) || !['low', 'medium', 'high'].includes(tactic.markingIntensity)) throw new Error('Tática inválida.');
         const updated = { ...team, defaultTactic: tactic };
-        let lineup = get().lineup;
-        if (patch.formation && patch.formation !== team.defaultTactic.formation) lineup = autoPickLineup(updated);
-        else lineup = { ...(lineup ?? autoPickLineup(updated)), tactic };
+        const previous = get().lineup;
+        let lineup = previous;
+        try {
+          if (!previous || tactic.formation !== previous.tactic.formation) {
+            lineup = autoPickLineup(updated, previous ?? undefined, true, true, false, true);
+            if (previous) lineup.substituteIds = previous.substituteIds.filter((id) => !lineup!.starterIds.includes(id));
+          } else lineup = { ...previous, tactic };
+        } catch (error) { if (error instanceof LineupUnavailableError) lineup = null; else throw error; }
         set({ league: { ...c.league, teams: c.league.teams.map((t) => t.id === team.id ? updated : t) }, lineup, error: null });
         autoSave();
       } catch (error) { fail(error); }
@@ -280,13 +331,14 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         if (!lineup) throw new Error('Não há jogadores suficientes para esta formação.');
         const team = get().league!.teams.find((t) => t.id === get().selectedTeamId)!;
         const slots = formationSlots(lineup.tactic.formation);
+        lineup.starterIds = lineupSlotIds(lineup, team.squad).map((id, index) => id ?? lineup.starterIds[index]);
         const player = team.squad.find((p) => p.id === playerId);
-        if (!player || !slots[slot] || player.injury || player.discipline.suspendedMatches || (player.primaryPosition !== slots[slot] && player.secondaryPosition !== slots[slot])) throw new Error('Jogador indisponível para essa posição.');
+        if (!player || !slots[slot] || player.injury || player.discipline.suspendedMatches) throw new Error('Jogador indisponível para a escalação.');
         const previous = lineup.starterIds.indexOf(playerId);
         const displacedId = lineup.starterIds[slot];
         const displaced = team.squad.find((p) => p.id === displacedId)!;
         if (previous !== -1 && previous !== slot) {
-          if (displaced.injury || displaced.discipline.suspendedMatches || (displaced.primaryPosition !== slots[previous] && displaced.secondaryPosition !== slots[previous])) throw new Error('Esse jogador já é titular em outra posição.');
+          if (displaced.injury || displaced.discipline.suspendedMatches) throw new Error('Substitua o titular indisponível por alguém do banco ou da lista de não relacionados.');
           lineup.starterIds[previous] = displaced.id;
         }
         lineup.starterIds[slot] = playerId;
@@ -363,11 +415,31 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       if (seasonComplete(career)) get().navigate('awards');
       else set({ message: `${played} rodada(s) simulada(s). ${reason}` });
     },
+    advanceCalendarWeek: async () => {
+      try {
+        ensureIdle();
+        const career = careerOf(get());
+        if (!career.settings) return;
+        set({ isAdvancing: true });
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (get().league !== career.league || !get().isAdvancing) return;
+        const next = completeSeasonAwards(advanceCalendar(career, Math.min(seasonDays - 1, career.settings.day + 7)));
+        set({ ...next, isAdvancing: false, error: null });
+        autoSave();
+      } catch (error) { set({ isAdvancing: false }); fail(error); }
+    },
     kickOff: () => {
       try {
         ensureIdle();
-        const c = careerOf(get());
+        let c = careerOf(get());
         if (needsSeasonSponsor(c)) throw new Error(seasonSponsorMessage);
+        if (c.settings) {
+          c = repairLineup(advanceCalendar(c), c.lineup);
+          set({ ...c });
+          if (seasonComplete(c) || c.systems.board.status === 'dismissed' || coachSuspended(c)) {
+            set({ ...completeSeasonAwards(c), screen: seasonComplete(c) ? 'awards' : 'coach' }); autoSave(); return;
+          }
+        }
         const lineup = currentLineup();
         const { session: live, competition } = startCareerEvent(c, lineup);
         set({ lineup, live, liveCompetition: competition, screen: 'match', paused: false, commands: [], error: null, message: null });
@@ -393,22 +465,10 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
     },
     togglePause: () => set({ paused: !get().paused }),
     setSpeed: (speed) => { if ([1, 2, 4, 8].includes(speed)) set({ speed }); },
-    changeStyle: (style) => {
-      try {
-        const { live, selectedTeamId } = get();
-        if (!live || !selectedTeamId) return;
-        const command: MatchCommand = { minute: live.games[0]?.minute ?? 0, type: 'style', style };
-        set({ live: applyCommand(live, selectedTeamId, command), commands: [...get().commands, command], error: null }); autoSave();
-      } catch (error) { fail(error); }
-    },
-    substitute: (outId, inId) => {
-      try {
-        const { live, selectedTeamId } = get();
-        if (!live || !selectedTeamId) return;
-        const command: MatchCommand = { minute: live.games[0]?.minute ?? 0, type: 'substitution', outId, inId };
-        set({ live: applyCommand(live, selectedTeamId, command), commands: [...get().commands, command], error: null }); autoSave();
-      } catch (error) { fail(error); }
-    },
+    changeStyle: (style) => liveCommand((minute) => ({ minute, type: 'style', style })),
+    substitute: (outId, inId) => liveCommand((minute) => ({ minute, type: 'substitution', outId, inId, freePositioning: true })),
+    changeFormation: (formation) => liveCommand((minute) => ({ minute, type: 'formation', formation })),
+    moveOnPitch: (playerId, slot) => liveCommand((minute) => ({ minute, type: 'position', playerId, slot })),
     buy: (id, offer, salary, years) => trade((c) => buyPlayer(c, id, offer, salary, years, get().currentRound), 'Contratação concluída.'),
     savePreset: (name) => trade((c) => saveLineupPreset(c, name), 'Escalação salva. Você poderá reaplicá-la com reposição automática dos desfalques.'),
     loadPreset: (name) => trade((c) => loadLineupPreset(c, name), 'Escalação aplicada. Confira condição física e substituições de desfalques.'),
@@ -440,7 +500,7 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       try {
         ensureIdle(false);
         const next = resolveBackgroundCup(takeJob(careerOf(get()), id, salary));
-        set({ ...next, screen: 'dashboard', lastRound: null, lastCupRound: null, lastCompetition: 'league', error: null, message: 'Novo trabalho iniciado. Confira o elenco e a meta da diretoria.' }); autoSave();
+        set({ ...next, currentRound: Math.min(next.league.schedule.length, completedRounds(next) + 1), screen: 'dashboard', lastRound: null, lastCupRound: null, lastCompetition: 'league', error: null, message: 'Novo trabalho iniciado. Confira o elenco e a meta da diretoria.' }); autoSave();
       } catch (error) { fail(error); }
     },
     renameCoach: (name) => updateCareer((career) => nameCoach(career, name), 'Nome atualizado.', false),
@@ -479,27 +539,52 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       } catch (error) { fail(error); }
     },
     saveGame: (slot = 0) => {
+      const operation = ++latestSave;
+      const saved = () => { if (operation === latestSave) set({ saveStatus: slot ? `Salvo no slot ${slot}` : 'Salvo automaticamente' }); };
+      const failed = () => { if (operation === latestSave) set({ saveStatus: 'Falha ao salvar', error: 'Não foi possível gravar o save. Exporte uma cópia do progresso.' }); };
       try {
         if (![0, 1, 2, 3].includes(slot)) throw new Error('Slot inválido.');
-        const raw = get().exportGame();
-        if (!raw) return;
-        writeSlot(slot, encodeStoredSave(raw));
-        set({ saveStatus: slot ? `Salvo no slot ${slot}` : 'Salvo automaticamente' });
-      } catch { set({ saveStatus: 'Falha ao salvar', error: 'Não foi possível gravar o save. Exporte uma cópia do progresso.' }); }
+        const state = get();
+        const progress = saveProgress(state);
+        const club = state.league?.teams.find((item) => item.id === state.selectedTeamId);
+        const summary = state.settings && club ? { teamName: club.name, leagueName: state.league!.name, season: state.season } : undefined;
+        let stored: string;
+        if (state.settings && progress) {
+          if (!liveBase || liveBase.league !== state.league || liveBase.systems !== state.systems) {
+            liveBase = { league: state.league, systems: state.systems, serialized: encodeStoredSave(encodeSave(saveData(state, null)), true) };
+          }
+          stored = encodeStoredLiveSave(liveBase.serialized, progress);
+        } else {
+          liveBase = undefined;
+          stored = encodeStoredSave(encodeSave(saveData(state, progress)), !!state.settings);
+        }
+        const writing = writeSlot(slot, stored, summary);
+        if (writing) void writing.then(saved, failed);
+        else saved();
+      } catch { failed(); }
     },
     loadGame: (slot = 0) => {
       try {
+        ensureIdle(false);
         const raw = readSlot(slot);
         if (!raw) throw new Error('Nenhum save neste slot.');
-        restore(decodeStoredSave(raw));
+        const data = readSlotData(slot, raw);
+        if (typeof data === 'string') restore(decodeStoredSave(data));
+        else {
+          const previous = get().league;
+          set({ isAdvancing: true });
+          void data.then((value) => {
+            if (get().league !== previous || !get().isAdvancing) return;
+            set({ isAdvancing: false });
+            restore(decodeStoredSave(value));
+          }).catch((error) => { if (get().league === previous) { set({ isAdvancing: false }); fail(error); } });
+        }
       } catch (error) { fail(error); }
     },
     exportGame: () => {
       try {
         const s = get();
-        const lineups = s.live ? Object.fromEntries([...s.live.games.flatMap((g) => [[g.home.team.id, g.initialHomeLineup], [g.away.team.id, g.initialAwayLineup]]), ...s.live.forfeits.flatMap((m) => [[m.homeTeamId, m.homeLineup], [m.awayTeamId, m.awayLineup]])].filter((entry) => entry[1] !== null)) : undefined;
-        return encodeSave({ career: careerOf(s), lastRound: s.lastRound, lastCompetition: s.lastCompetition, lastCupRound: s.lastCupRound,
-          progress: s.live ? { minute: s.live.games[0]?.minute ?? 0, commands: s.commands, competition: s.liveCompetition, lineups, engineVersion: s.live.games[0]?.config.personality === false ? 1 : 2 } : null });
+        return encodeSave(saveData(s, saveProgress(s)));
       } catch (error) { fail(error); return null; }
     },
     importGame: (raw) => { try { restore(raw); autoSave(); } catch (error) { fail(error); } },

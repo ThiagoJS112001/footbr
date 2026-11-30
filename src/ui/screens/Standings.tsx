@@ -1,7 +1,7 @@
 import type { League } from '../../engine/models';
 import { useState } from 'react';
 import { getTopScorers } from '../../engine/league';
-import { useGameStore } from '../store/gameStore';
+import { careerOf, useGameStore } from '../store/gameStore';
 import { ClubMetrics } from '../components/ClubMetrics';
 import { Icon } from '../components/Icon';
 import { StandingsTable } from '../components/StandingsTable';
@@ -9,11 +9,14 @@ import { PageHeader } from '../components/PageHeader';
 import { padRound } from '../utils';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
+import { worldLeagues } from '../../engine/career/world';
+import { countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
 
 export function Standings({ league: own, selectedTeamId }: { league: League; selectedTeamId: string }) {
-  const { otherLeague, extraLeague, season } = useGameStore();
+  const career = careerOf(useGameStore());
+  const { season, settings } = career;
   const [divisionId, setDivisionId] = useState(own.id);
-  const divisions = [own, otherLeague, extraLeague].filter((item): item is League => !!item).sort((a, b) => a.teams[0].division - b.teams[0].division);
+  const divisions = worldLeagues(career).sort((a, b) => settings ? leagueCatalog.findIndex((entry) => entry.id === a.id) - leagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
   const league = divisions.find((item) => item.id === divisionId) ?? own;
   const finished = league.schedule.flatMap((round) => round.matches.filter((m) => m.status === 'finished'));
   const round = league.schedule.find((r) => r.matches.some((m) => m.status !== 'finished'))?.round ?? league.schedule.length;
@@ -29,10 +32,10 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
     <PageHeader eyebrow="A DISPUTA PELO TÍTULO" title="Classificação" description="Acompanhe a tabela, a artilharia e o desempenho da liga.">
       <div className={views.filters}>
         <label className={views.divisionPicker}>
-          <span className={views.divisionPickerLabel}>Divisão</span>
+          <span className={views.divisionPickerLabel}>{settings ? 'Campeonato' : 'Divisão'}</span>
           <span className={views.divisionPickerControl}>
             <select value={league.id} onChange={(event) => setDivisionId(event.target.value)}>
-              {divisions.map((item) => <option key={item.id} value={item.id}>Divisão {item.teams[0].division}</option>)}
+              {divisions.map((item) => <option key={item.id} value={item.id}>{settings ? `${countryOf(item.teams[0].countryId).name} · ${item.name}` : `Divisão ${item.teams[0].division}`}</option>)}
             </select>
             <Icon name="chevron" size={16} />
           </span>

@@ -8,13 +8,69 @@ declare global {
 }
 
 export const saveKey = (slot = 0) => `footbr.save.v1.${slot}`;
+const slotPrefix = 'footbr:slot:1:';
+const storeName = 'saves';
+let database: Promise<IDBDatabase> | undefined;
+const pendingWrites = new Map<number, Promise<void>>();
+
+export interface SaveSlotInfo { teamName: string; leagueName: string; season: number }
+
+function storedSlot(raw: string) {
+  if (!raw.startsWith(slotPrefix)) return undefined;
+  const end = raw.indexOf('\n');
+  if (end < 0 || end > 3000) throw new Error('Identificação do save inválida.');
+  const info = JSON.parse(raw.slice(slotPrefix.length, end)) as SaveSlotInfo;
+  if (typeof info.teamName !== 'string' || typeof info.leagueName !== 'string' || !Number.isSafeInteger(info.season)) throw new Error('Identificação do save inválida.');
+  return { info, data: raw.slice(end + 1) };
+}
+
+export const saveSlotInfo = (raw: string) => storedSlot(raw)?.info;
+
+function openDatabase() {
+  database ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('footbr', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  }).catch((error) => { database = undefined; throw error; });
+  return database;
+}
 
 export function readSlot(slot: number): string | null {
   if (typeof window !== 'undefined' && window.footbrDesktop) return window.footbrDesktop.readSave(slot);
   return typeof localStorage === 'undefined' ? null : localStorage.getItem(saveKey(slot));
 }
 
-export function writeSlot(slot: number, data: string): void {
-  if (typeof window !== 'undefined' && window.footbrDesktop) window.footbrDesktop.writeSave(slot, data);
-  else if (typeof localStorage !== 'undefined') localStorage.setItem(saveKey(slot), data);
+export function readSlotData(slot: number, raw: string): string | Promise<string> {
+  const record = storedSlot(raw);
+  if (!record || record.data) return record ? record.data : raw;
+  return (pendingWrites.get(slot)?.catch(() => {}) ?? Promise.resolve()).then(openDatabase).then((db) => new Promise<string>((resolve, reject) => {
+    const request = db.transaction(storeName).objectStore(storeName).get(slot);
+    request.onsuccess = () => typeof request.result === 'string' ? resolve(request.result) : reject(new Error('Dados do save não encontrados.'));
+    request.onerror = () => reject(request.error);
+  }));
+}
+
+export function writeSlot(slot: number, data: string, info?: SaveSlotInfo): void | Promise<void> {
+  if (typeof window !== 'undefined' && window.footbrDesktop) { window.footbrDesktop.writeSave(slot, data); return; }
+  if (typeof localStorage === 'undefined') return;
+  const key = saveKey(slot);
+  const metadata = info ? slotPrefix + JSON.stringify(info) + '\n' : '';
+  const previous = pendingWrites.get(slot);
+  const external = info && typeof indexedDB !== 'undefined';
+  if (!external || !previous && data.length <= 950_000) {
+    try { localStorage.setItem(key, metadata + data); return; }
+    catch (error) { if (!external || !(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw error; }
+  }
+  const write = (previous?.catch(() => {}) ?? Promise.resolve()).then(openDatabase).then((db) => new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(storeName, 'readwrite');
+    transaction.objectStore(storeName).put(data, slot);
+    transaction.oncomplete = () => {
+      try { localStorage.setItem(key, metadata); resolve(); }
+      catch (error) { reject(error); }
+    };
+    transaction.onabort = () => reject(transaction.error);
+  })).finally(() => { if (pendingWrites.get(slot) === write) pendingWrites.delete(slot); });
+  pendingWrites.set(slot, write);
+  return write;
 }

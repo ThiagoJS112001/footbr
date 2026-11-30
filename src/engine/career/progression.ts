@@ -5,7 +5,7 @@ import { finishRound, startRound } from '../league/season';
 import type { RoundSession } from '../league/season';
 import { finishMatch } from '../simulation/simulateMatch';
 import type { Career } from './career';
-import { nextSeason, seasonSeed, settleRound } from './career';
+import { nextSeason, seasonSeed, settleLeagueRound, settleRound } from './career';
 import { allCups, competitionTeams, dueCupRound, finishCupRound, managedCup, resolveBackgroundCup, startCupRound } from './cup';
 import { boardReviewDue, evaluateBoard } from './board';
 import { processAiMarket } from './market';
@@ -16,6 +16,8 @@ import { coachOf, coachSuspended, cupTitlesEarned, progressCoach, recordCoachMat
 import { processAiYouth } from './youthMarket';
 import { sponsorWeekly } from './sponsors';
 import { captureAwardsContext, completeSeasonAwards, noteManagedCoach } from './awards';
+import { advanceCalendar, nextManagedDate } from './internationalCalendar';
+import { simulationConfig } from '../simulation/config';
 
 export const cupKinds = ['state', 'cup', 'continental', 'continental-secondary'] as const;
 export type Competition = 'league' | typeof cupKinds[number];
@@ -27,11 +29,14 @@ export function nextCupEvent(career: Career) {
   }
 }
 export const nextCompetition = (career: Career): Competition => nextCupEvent(career)?.kind ?? 'league';
-export const seasonComplete = (career: Career) => completedRounds(career) === career.league.schedule.length && allCups(career).every((cup) => cup.status === 'deferred' || !!cup.championId);
+export const seasonComplete = (career: Career) => worldLeagues(career).every((league) => league.schedule.every((round) => round.matches.every((match) => match.status === 'finished')))
+  && allCups(career).every((cup) => cup.status === 'deferred' || !!cup.championId);
 
 export function nextManagedMatch(career: Career) {
-  const cup = nextCupEvent(career);
-  const round = cup?.round ?? career.league.schedule.find((stage) => stage.matches.some((match) => match.status !== 'finished'));
+  const date = career.settings ? nextManagedDate(career) : undefined;
+  const cup = date?.cup ? { cup: date.cup, round: date.round, kind: cupKinds.find((kind) => managedCup(career, kind)?.id === date.cup!.id)! }
+    : nextCupEvent(career);
+  const round = date?.round ?? cup?.round ?? career.league.schedule.find((stage) => stage.matches.some((match) => match.status !== 'finished'));
   const teamId = career.selectedTeamId;
   const match = round?.matches.find((item) => item.status !== 'finished' && (item.homeTeamId === teamId || item.awayTeamId === teamId));
   const opponentId = match && (match.homeTeamId === teamId ? match.awayTeamId : match.homeTeamId);
@@ -40,6 +45,7 @@ export function nextManagedMatch(career: Career) {
 
 export function upcomingDecision(career: Career): string | null {
   if (career.systems.board.status === 'dismissed') return 'Escolha um novo clube na Diretoria.';
+  if (coachSuspended(career)) return 'Cumpra a suspensão em Minha Carreira.';
   if (seasonComplete(career)) return 'Temporada concluída.';
   if (hasLineupAbsences(career)) return 'Revise os desfalques na escalação antes da próxima partida.';
   if (career.systems.offers.some((offer) => offer.status === 'pending')) return 'Confira as propostas pendentes no Mercado.';
@@ -70,7 +76,8 @@ export function startCareerEvent(career: Career, lineup: Lineup | null): { compe
   if (career.systems.board.status === 'dismissed') throw new Error('Seu vínculo foi encerrado. Escolha uma proposta na Diretoria para continuar.');
   if (coachSuspended(career)) throw new Error('Cumpra a suspensão avançando uma semana em Minha Carreira.');
   const competition = nextCompetition(career);
-  const session = competition !== 'league' ? startCupRound(career, lineup, {}, managedCup(career, competition)) : startRound(career.league, seasonSeed(career), lineup ? { [career.selectedTeamId!]: lineup } : {});
+  const session = competition !== 'league' ? startCupRound(career, lineup, {}, managedCup(career, competition)) : startRound(career.league, seasonSeed(career), lineup ? { [career.selectedTeamId!]: lineup } : {},
+    simulationConfig, career.settings ? career.selectedTeamId! : undefined);
   return { competition, session };
 }
 export function finishCareerEvent(career: Career, competition: Competition, session: RoundSession): Career {
@@ -84,18 +91,24 @@ export function finishCareerEvent(career: Career, competition: Competition, sess
     const result = finishRound(career.league, session);
     const league = { ...result, schedule: result.schedule.map((round) => round.round === session.round
       ? { ...round, matches: round.matches.map((match) => noteManagedCoach(match, career.selectedTeamId, coachName)) } : round) };
-    const divisions = worldLeagues(career).map((division) => division === career.league ? league : playRound(division, seasonSeed(career)));
-    next = settleRound({ ...career, ...arrangeDivisions(divisions, league) }, session.round);
-    next = resolveBackgroundCup(next);
-    if (session.round < career.league.schedule.length) next = processAiYouth(processAiMarket(next, session.round + 1), session.round + 1);
+    if (career.settings) next = settleLeagueRound({ ...career, league }, league, session.round);
+    else {
+      const divisions = worldLeagues(career).map((division) => division === career.league ? league : playRound(division, seasonSeed(career)));
+      next = settleRound({ ...career, ...arrangeDivisions(divisions, league) }, session.round);
+      next = resolveBackgroundCup(next);
+      if (session.round < career.league.schedule.length) next = processAiYouth(processAiMarket(next, session.round + 1), session.round + 1);
+    }
   }
   next = resolveBackgroundCup(next);
-  next = recordFinishedStories(career, next);
+  if (!career.settings) next = recordFinishedStories(career, next);
   const cup = competition === 'league' ? undefined : managedCup(next, competition);
   const stage = cup?.rounds.find((round) => round.round === session.round);
   const matches = stage?.matches ?? next.league.schedule.find((r) => r.round === session.round)!.matches;
   const match = matches.find((m) => m.homeTeamId === career.selectedTeamId || m.awayTeamId === career.selectedTeamId);
-  next = recordCoachMatch(next, match, cupTitlesEarned(career, next));
+  if (career.settings && match) next = recordMatchStories(career, next, match, competition === 'league' ? 'league' : 'cup', session.round);
+  const leagueTitle = career.settings && competition === 'league' && session.round === next.league.schedule.length
+    && next.league.standings[0].teamId === career.selectedTeamId ? next.league.name : undefined;
+  next = recordCoachMatch(next, match, leagueTitle ?? cupTitlesEarned(career, next));
   if (competition === 'league') next = evaluateBoard(progressCoach(career, next), session.round);
   const team = ownTeam(next);
   const row = next.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
@@ -117,6 +130,8 @@ function recordFinishedStories(before: Career, next: Career): Career {
 export function advanceCoachWeek(career: Career): Career {
   const unemployed = career.systems.board.status === 'dismissed';
   if (!unemployed && !coachSuspended(career)) throw new Error('Avance pelo calendário do seu clube.');
+  if (career.settings) return seasonComplete(career) ? nextSeason(career, unemployed)
+    : completeSeasonAwards(advanceCalendar(career, Math.min(363, career.settings.day + 7), unemployed));
   const ready = resolveBackgroundCup(career, true);
   if (seasonComplete(ready)) {
     const completed = completeSeasonAwards(recordFinishedStories(career, ready));
@@ -130,6 +145,14 @@ export function advanceCoachWeek(career: Career): Career {
   return completeSeasonAwards(progressCoach(career, recordFinishedStories(career, next)));
 }
 export function simulateCareerEvent(career: Career, lineup: Lineup | null): { career: Career; competition: Competition; round: number } {
+  if (career.settings) {
+    if (career.systems.board.status === 'dismissed' || coachSuspended(career)) throw new Error('Avance uma semana em Minha Carreira.');
+    career = advanceCalendar(career);
+    if (seasonComplete(career) || career.systems.board.status === 'dismissed' || coachSuspended(career)) {
+      return { career: completeSeasonAwards(career), competition: 'league', round: completedRounds(career) };
+    }
+    lineup = repairLineup(career, lineup).lineup;
+  }
   const { competition, session } = startCareerEvent(career, lineup);
   const finished = { ...session, games: session.games.map(finishMatch) };
   return { career: finishCareerEvent({ ...career, lineup }, competition, finished), competition, round: finished.round };

@@ -7,9 +7,10 @@ import { App } from '../../src/ui/App';
 import { careerOf, initialGameData, useGameStore } from '../../src/ui/store/gameStore';
 import { useUiStore } from '../../src/ui/store/uiStore';
 import { ownTeam } from '../../src/engine/career/world';
-import { autoPickLineup, LineupUnavailableError } from '../../src/engine/league';
+import { autoPickLineup, LineupUnavailableError, playRound } from '../../src/engine/league';
 import { startRound, stepRound } from '../../src/engine/league/season';
 import { changeMatchStyle } from '../../src/engine/simulation/simulateMatch';
+import { simulationConfig } from '../../src/engine/simulation/config';
 import { createCareer, seasonSeed } from '../../src/engine/career/career';
 import type { Career } from '../../src/engine/career/career';
 import type { Lineup } from '../../src/engine/models';
@@ -42,6 +43,43 @@ async function advancePreparedRounds(rounds: number) {
 }
 
 describe('decisões rápidas de carreira na interface', () => {
+  it('retira o aviso da Central quando o patrocínio já está assinado para a próxima temporada', async () => {
+    start(false, false);
+    const career = careerOf(useGameStore.getState());
+    useGameStore.setState({ league: playRound(career.league, seasonSeed(career)), otherLeague: playRound(career.otherLeague, seasonSeed(career)), currentRound: 2 });
+    render(<App />);
+    const user = userEvent.setup();
+    expect(screen.getByText('Três propostas de patrocínio estão disponíveis.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Comparar patrocinadores' }));
+    await user.click(screen.getAllByRole('button', { name: 'Assinar contrato' })[0]);
+    expect(screen.getByText(/Agendado · Temporadas 2–2/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Central do Clube' }));
+    expect(screen.queryByRole('button', { name: 'Comparar patrocinadores' })).not.toBeInTheDocument();
+  });
+
+  it('preserva as posições improvisadas nos três planos e no JSON da carreira', () => {
+    start();
+    const state = useGameStore.getState();
+    state.autoLineup();
+    const before = careerOf(useGameStore.getState());
+    const original = before.lineup!;
+    const striker = ownTeam(before).squad.find((p) => original.starterIds.includes(p.id) && p.primaryPosition === 'ST')!;
+    state.pickPlayer(0, striker.id);
+    const improvised = useGameStore.getState().lineup!;
+    expect(improvised.positions?.[striker.id]).toBe('GK');
+    for (const plan of ['main', 'reserve', 'cup'] as const) state.savePreset(plan);
+    state.updateTactic({ formation: '3-4-3' });
+    expect(new Set(useGameStore.getState().lineup?.starterIds)).toEqual(new Set(improvised.starterIds));
+    expect(useGameStore.getState().lineup?.positions?.[striker.id]).toBe('GK');
+    const save = state.exportGame()!;
+    state.importGame(save);
+    for (const plan of ['main', 'reserve', 'cup'] as const) {
+      state.loadPreset(plan);
+      expect(useGameStore.getState().lineup).toEqual(improvised);
+      expect(useGameStore.getState().error).toBeNull();
+    }
+  });
+
   it('abre patrocínios, busca de jovens e perfil do treinador pelos pontos de entrada do jogo', async () => {
     start(false, false);
     render(<App />);
@@ -80,13 +118,13 @@ describe('decisões rápidas de carreira na interface', () => {
     const lineups: Record<string, Lineup> = {};
     for (const team of c.league.teams) {
       try {
-        const lineup = team.id === c.selectedTeamId && c.lineup ? c.lineup : autoPickLineup(team);
+        const lineup = team.id === c.selectedTeamId && c.lineup ? c.lineup : autoPickLineup(team, undefined, false, true, true);
         lineup.substituteIds = team.squad.filter((p) => !lineup.starterIds.includes(p.id) && !p.injury && !p.discipline.suspendedMatches).map((p) => p.id).sort();
         lineups[team.id] = lineup;
       }
       catch (error) { if (!(error instanceof LineupUnavailableError)) throw error; }
     }
-    let expected = startRound(c.league, seasonSeed(c), lineups);
+    let expected = startRound(c.league, seasonSeed(c), lineups, { ...simulationConfig, legacyPositions: true });
     for (let i = 1; i <= 12; i++) {
       if (i === 7) expected = { ...expected, games: expected.games.map((g) => g.home.team.id === c.selectedTeamId || g.away.team.id === c.selectedTeamId ? changeMatchStyle(g, c.selectedTeamId!, 'attacking') : g) };
       expected = stepRound(expected);
@@ -138,7 +176,11 @@ describe('decisões rápidas de carreira na interface', () => {
     await user.click(screen.getByRole('button', { name: `Promover ${prospect.player.name}` }));
     expect(useGameStore.getState().error).toBeNull();
     expect(useGameStore.getState().systems.academy.promoted).toBe(1);
-    expect(screen.getByRole('button', { name: `Promover ${prospect.player.name}` })).toBeDisabled();
+    expect(screen.getByRole('table', { name: 'Elenco' })).not.toHaveTextContent(prospect.player.name);
+    await user.click(screen.getByRole('button', { name: 'Avaliações' }));
+    expect(screen.getByRole('table', { name: 'Avaliações' })).not.toHaveTextContent(prospect.player.name);
+    await user.click(screen.getByRole('button', { name: 'Promoções' }));
+    expect(screen.getByRole('table', { name: 'Promoções' })).toHaveTextContent(prospect.player.name);
     await user.click(screen.getByRole('button', { name: 'Elenco' }));
     expect(screen.getByRole('table', { name: 'Elenco do clube' })).toHaveTextContent(prospect.player.name);
   });
@@ -209,6 +251,7 @@ describe('decisões rápidas de carreira na interface', () => {
     await advancePreparedRounds(4);
     useGameStore.getState().kickOff();
     for (let i = 0; i < 15; i++) useGameStore.getState().tickMatch();
+    useGameStore.getState().togglePause();
     useGameStore.getState().changeStyle('defensive');
     useGameStore.getState().saveGame(3);
     const live = structuredClone(useGameStore.getState().live);

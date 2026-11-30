@@ -1,12 +1,13 @@
 import type { Player, PlayerPosition, Team } from '../models';
 import type { Career } from './career';
-import { addFinance, isWindowOpen, seasonSeed } from './career';
+import { addFinance, tradeOpen, transferRound, seasonSeed } from './career';
 import { careerConfig as config } from './config';
 import { monthlyPayroll, ownTeam, replaceTeams, worldTeams, requireManagedClub } from './world';
 import { formationSlots } from '../league/lineup';
 import { clubProfile } from '../models/personality';
 import { recordTransferStory } from './stories';
 import { marketInterestBonus } from './awards';
+import { leagueDefinition } from './leagueCatalog';
 
 export const activeLoan = (career: Career, playerId: string) => career.systems.loans.find((l) => l.playerId === playerId && l.status === 'active');
 export const rosterSize = (career: Career, teamId: string) => worldTeams(career).find((t) => t.id === teamId)!.squad.length + career.systems.loans.filter((l) => l.fromId === teamId && l.status === 'active').length;
@@ -14,7 +15,11 @@ export const rosterSize = (career: Career, teamId: string) => worldTeams(career)
 export function signingInterest(player: Player, buyer: Team, seller?: Team) {
   const competition = buyer.squad.filter((p) => p.primaryPosition === player.primaryPosition && p.overall > player.overall).length;
   const reputationGap = Math.max(0, (seller?.reputation ?? buyer.reputation) - buyer.reputation - 15);
-  const surcharge = Math.min(.5, reputationGap / 150 + (competition >= 3 ? .15 : 0));
+  const abroad = !!seller?.countryId && seller.countryId !== buyer.countryId;
+  const strengthGap = (leagueDefinition(seller?.leagueId)?.strength ?? 65) - (leagueDefinition(buyer.leagueId)?.strength ?? 65);
+  const adaptation = abroad ? .08 + Math.max(0, strengthGap) / 125 + Number(player.age >= 27 && competition > 0) * .08
+    - Number(competition === 0 && buyer.reputation >= 72) * .06 : 0;
+  const surcharge = Math.min(.65, reputationGap / 150 + (competition >= 3 ? .15 : 0) + adaptation);
   const salary = Math.max(100, Math.ceil((player.contract?.salary ?? player.marketValue * .012) * (1.1 + surcharge) / 100) * 100);
   const role = competition === 0 ? 'Disputa a titularidade' : competition < 3 ? 'Opção de rotação' : 'Concorrência forte pela posição';
   return { salary, role, description: `${role}. ${surcharge > 0 ? 'Pede compensação salarial por reputação ou espaço no time.' : 'Vê espaço para atuar e aceita negociar pelo salário habitual.'}` };
@@ -33,7 +38,7 @@ function executeTransfer(career: Career, playerId: string, buyerId: string, fee:
   const seller = teams.find((t) => t.squad.some((p) => p.id === playerId));
   const player = seller?.squad.find((p) => p.id === playerId) ?? career.freeAgents.find((p) => p.id === playerId);
   if (activeLoan(career, playerId)) throw new Error('Jogador emprestado não pode ser transferido antes do retorno.');
-  if (!buyer || !player || buyer.id === seller?.id || rosterSize(career, buyer.id) >= 35 || spendingRoom(buyer) < fee + salary * config.salaryReserveMonths || fee < 0) throw new Error('Transferência indisponível.');
+  if (!buyer || !player || !tradeOpen(career, round, buyer) || buyer.id === seller?.id || rosterSize(career, buyer.id) >= 35 || spendingRoom(buyer) < fee + salary * config.salaryReserveMonths || fee < 0) throw new Error('Transferência indisponível.');
   if (seller && !canSell(seller, player)) throw new Error('O elenco não tem cobertura para liberar esse jogador.');
   const signed = { ...player, currentTeamId: buyer.id, contract: { salary, yearsRemaining: 3 } };
   let next = replaceTeams(career, [{ ...buyer, squad: [...buyer.squad, signed] }, ...(seller ? [{ ...seller, squad: seller.squad.filter((p) => p.id !== playerId) }] : [])]);
@@ -52,10 +57,10 @@ function needs(team: Team): PlayerPosition[] {
   return positions.sort((a, b) => quality(a) - quality(b) || a.localeCompare(b));
 }
 export function refreshOffers(career: Career, round: number): Career {
-  const offers = career.systems.offers.map((o) => o.status === 'pending' && (o.expiresRound < round || !isWindowOpen(round)) ? { ...o, status: 'expired' as const } : o);
-  if (!isWindowOpen(round) || career.systems.board.status === 'dismissed') return { ...career, systems: { ...career.systems, offers } };
+  const offers = career.systems.offers.map((o) => o.status === 'pending' && (o.expiresRound < round || !tradeOpen(career, round)) ? { ...o, status: 'expired' as const } : o);
+  if (!tradeOpen(career, round) || career.systems.board.status === 'dismissed') return { ...career, systems: { ...career.systems, offers } };
   const team = ownTeam(career);
-  const interested = worldTeams(career).filter((t) => t.id !== team.id && spendingRoom(t) > 0 && rosterSize(career, t.id) < 35).sort((a, b) => spendingRoom(b) - spendingRoom(a) || a.id.localeCompare(b.id));
+  const interested = worldTeams(career).filter((t) => t.id !== team.id && tradeOpen(career, round, t) && spendingRoom(t) > 0 && t.squad.length < 35).sort((a, b) => spendingRoom(b) - spendingRoom(a) || a.id.localeCompare(b.id));
   for (const buyer of interested) {
     if (offers.filter((o) => o.status === 'pending').length >= config.maxIncomingOffers) break;
     const positions = needs(buyer).slice(0, 3);
@@ -69,7 +74,7 @@ export function refreshOffers(career: Career, round: number): Career {
     const id = `offer-${career.season}-${round}-${buyer.id}-${player.id}`;
     if (offers.some((o) => o.id === id)) continue;
     offers.push({ id, playerId: player.id, playerName: player.name, buyerId: buyer.id, amount: Math.round(player.marketValue * .9 / 1000) * 1000,
-      season: career.season, round, expiresRound: Math.min(round + 1, round <= 4 ? 4 : 23), status: 'pending' });
+      season: career.season, round, expiresRound: Math.min(round + 1, career.settings ? 52 : round <= 4 ? 4 : 23), status: 'pending' });
   }
   return { ...career, systems: { ...career.systems, offers } };
 }
@@ -78,43 +83,48 @@ export function refreshOffers(career: Career, round: number): Career {
 export function processAiMarket(career: Career, round: number): Career {
   if (round <= career.systems.marketRound) return career;
   let next = { ...career, systems: { ...career.systems, marketRound: round } };
-  if (!isWindowOpen(round)) return refreshOffers(next, round);
   const managedId = next.systems.board.status === 'active' ? next.selectedTeamId : null;
-  const buyers = worldTeams(next).filter((t) => t.id !== managedId).sort((a, b) => {
+  const buyers = worldTeams(next).filter((t) => t.id !== managedId && tradeOpen(next, round, t) && spendingRoom(t) > 0).sort((a, b) => {
     const rank = (t: Team) => (t.reputation * 7919 + seasonSeed(next) + round * t.id.length) % 101;
     return rank(a) - rank(b) || a.id.localeCompare(b.id);
   });
+  if (!buyers.length) return refreshOffers(next, round);
+  const clubs = new Map(worldTeams(next).map((team) => [team.id, team]));
+  const pool = [...next.freeAgents, ...[...clubs.values()].filter((team) => team.id !== managedId).flatMap((team) => team.squad.filter((player) => canSell(team, player)))];
+  const moved = new Set<string>();
   let transfers = 0;
   for (const original of buyers) {
     if (transfers >= config.maxAiTransfersPerRound) break;
-    const teams = worldTeams(next);
-    const buyer = teams.find((t) => t.id === original.id)!;
+    const buyer = clubs.get(original.id)!;
     if (rosterSize(next, buyer.id) >= 30 || spendingRoom(buyer) <= 0) continue;
     const positions = needs(buyer).slice(0, 3);
-    const pool = [...next.freeAgents, ...teams.filter((t) => t.id !== buyer.id && t.id !== managedId).flatMap((t) => t.squad.filter((p) => canSell(t, p)))];
-    const candidates = pool.filter((p) => !activeLoan(next, p.id) && positions.includes(p.primaryPosition) && !p.injury && !p.discipline.suspendedMatches)
+    const candidates = pool.filter((p) => !moved.has(p.id) && p.currentTeamId !== buyer.id && positions.includes(p.primaryPosition) && !p.injury && !p.discipline.suspendedMatches && !activeLoan(next, p.id))
       .map((p) => {
         const current = buyer.squad.filter((q) => q.primaryPosition === p.primaryPosition).sort((a, b) => b.overall - a.overall);
         const baseline = current.length < 2 ? 0 : current[Math.min(current.length - 1, 1)].overall;
         const fee = p.currentTeamId ? Math.round(p.marketValue * 1.05 / 1000) * 1000 : 0;
-        const salary = Math.ceil((p.contract?.salary ?? p.marketValue * .012) * 1.05 / 100) * 100;
+        const seller = p.currentTeamId ? clubs.get(p.currentTeamId) : undefined;
+        const salary = career.settings ? signingInterest(p, buyer, seller).salary : Math.ceil((p.contract?.salary ?? p.marketValue * .012) * 1.05 / 100) * 100;
         const profile = clubProfile(buyer);
         const development = p.age <= 22 ? Math.min(profile === 'academy' ? 8 : profile === 'traditional' ? 1 : 4, ((p.potential ?? p.overall) - p.overall) / (profile === 'academy' ? 2 : 3)) : 0;
         return { p, fee, salary, improvement: p.overall + development - baseline, interest: marketInterestBonus(p, buyer) };
       }).filter(({ fee, salary, improvement }) => improvement >= 3 && fee + salary * config.salaryReserveMonths <= spendingRoom(buyer) && salary * 8 < buyer.budget - fee)
       .sort((a, b) => b.improvement + b.interest - a.improvement - a.interest || a.fee - b.fee || a.p.id.localeCompare(b.p.id));
-    const candidate = candidates[0];
+    const candidate = candidates.find(({ p }) => !p.currentTeamId || canSell(clubs.get(p.currentTeamId)!, p));
     if (!candidate) continue;
     next = executeTransfer(next, candidate.p.id, buyer.id, candidate.fee, candidate.salary, round);
+    moved.add(candidate.p.id);
+    for (const team of worldTeams(next)) if (team.id === buyer.id || team.id === candidate.p.currentTeamId) clubs.set(team.id, team);
     next = { ...next, news: [`Mercado: ${candidate.p.name} acertou com ${buyer.name}.`, ...next.news].slice(0, 20) };
     transfers++;
   }
   return refreshOffers(next, round);
 }
 export function respondToOffer(career: Career, offerId: string, accept: boolean, round: number): Career {
+  round = transferRound(career, round);
   requireManagedClub(career);
   const offer = career.systems.offers.find((o) => o.id === offerId);
-  if (!offer || offer.status !== 'pending' || offer.season !== career.season || offer.expiresRound < round || !isWindowOpen(round)) throw new Error('Esta proposta expirou ou já foi respondida.');
+  if (!offer || offer.status !== 'pending' || offer.season !== career.season || offer.expiresRound < round || !tradeOpen(career, round)) throw new Error('Esta proposta expirou ou já foi respondida.');
   if (!accept) return { ...career, systems: { ...career.systems, offers: career.systems.offers.map((o) => o.id === offerId ? { ...o, status: 'rejected' } : o) } };
   const buyer = worldTeams(career).find((t) => t.id === offer.buyerId)!;
   const player = ownTeam(career).squad.find((p) => p.id === offer.playerId);
@@ -134,9 +144,10 @@ export function toggleWatchPlayer(career: Career, playerId: string): Career {
 }
 
 export function counterOffer(career: Career, offerId: string, amount: number, round: number): Career {
+  round = transferRound(career, round);
   requireManagedClub(career);
   const offer = career.systems.offers.find((o) => o.id === offerId);
-  if (!offer || offer.status !== 'pending' || offer.season !== career.season || offer.expiresRound < round || !isWindowOpen(round)) throw new Error('Esta proposta expirou ou já foi respondida.');
+  if (!offer || offer.status !== 'pending' || offer.season !== career.season || offer.expiresRound < round || !tradeOpen(career, round)) throw new Error('Esta proposta expirou ou já foi respondida.');
   if (offer.countered) throw new Error('Este clube já apresentou sua resposta final.');
   if (!Number.isSafeInteger(amount) || amount <= offer.amount || amount > 1e12) throw new Error('Peça um valor inteiro maior que a proposta atual.');
   const player = ownTeam(career).squad.find((p) => p.id === offer.playerId);
@@ -149,8 +160,7 @@ export function counterOffer(career: Career, offerId: string, amount: number, ro
   return { ...career, news: [note, ...career.news].slice(0, 20), systems: { ...career.systems, offers: career.systems.offers.map((o) => o.id === offer.id ? negotiated : o) } };
 }
 
-export function loanAvailability(career: Career, player: Player): string | null {
-  const seller = worldTeams(career).find((t) => t.id === player.currentTeamId);
+export function loanAvailability(career: Career, player: Player, seller = worldTeams(career).find((t) => t.id === player.currentTeamId)): string | null {
   if (!seller || seller.id === career.selectedTeamId || !player.contract || activeLoan(career, player.id)) return 'Indisponível para empréstimo.';
   if (!canSell(seller, player)) return 'O clube precisa manter cobertura para a posição.';
   const better = seller.squad.filter((p) => p.primaryPosition === player.primaryPosition && p.overall > player.overall).length;
@@ -160,8 +170,9 @@ export function loanAvailability(career: Career, player: Player): string | null 
 export const loanFee = (player: Player) => Math.round(player.marketValue * .05 / 1000) * 1000;
 
 export function borrowPlayer(career: Career, playerId: string, round: number): Career {
+  round = transferRound(career, round);
   requireManagedClub(career);
-  if (!isWindowOpen(round)) throw new Error('Janela fechada. Negocie nas rodadas 1–4 ou 20–23.');
+  if (!tradeOpen(career, round)) throw new Error(career.settings ? 'Janela fechada para o campeonato.' : 'Janela fechada. Negocie nas rodadas 1–4 ou 20–23.');
   const seller = worldTeams(career).find((t) => t.squad.some((p) => p.id === playerId));
   const player = seller?.squad.find((p) => p.id === playerId);
   const buyer = ownTeam(career);

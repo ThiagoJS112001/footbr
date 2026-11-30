@@ -44,6 +44,44 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('fluxo administrativo de importação', () => {
+  it('abre a amostra do Brasileirão pelo menu, com os elencos e escudos da planilha', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Brasileirão Série A 2026 · Teste' }));
+    const bahia = screen.getByRole('button', { name: 'Assumir Esporte Clube Bahia' });
+    const flamengo = screen.getByRole('button', { name: 'Assumir Clube de Regatas do Flamengo' });
+    expect(screen.getAllByRole('button', { name: /^Assumir / })).toHaveLength(2);
+    expect(bahia.querySelector('img')).toHaveAttribute('src', '/escudos/brasileirao-2026/bahia.png');
+    expect(flamengo.querySelector('img')).toHaveAttribute('src', '/escudos/brasileirao-2026/flamengo.png');
+    const league = useGameStore.getState().league!;
+    expect(league.teams.find(({ name }) => name === 'Esporte Clube Bahia')?.squad).toHaveLength(29);
+    expect(league.teams.find(({ name }) => name === 'Clube de Regatas do Flamengo')?.squad).toHaveLength(27);
+    expect(league.name).toContain('Brasileirão Série A');
+    expect(league.teams).toHaveLength(20);
+    await user.click(bahia);
+    await user.click(screen.getByRole('button', { name: 'Elenco' }));
+    await user.click(screen.getByRole('button', { name: /Guido Herrera/ }));
+    const player = screen.getByRole('region', { name: 'Identidade importada do jogador' });
+    expect(player).toHaveTextContent('Planilha do Brasileirão 2026');
+    expect(player).toHaveTextContent('Nascimento: 1992-02-29');
+    expect(player).toHaveTextContent('Camisa na base: 17');
+    await act(async () => {
+      const state = useGameStore.getState();
+      state.sponsor('raiz');
+      await state.advanceRound();
+    });
+    expect(useGameStore.getState().systems.lastSummary?.result).toContain('Esporte Clube Bahia');
+    const save = useGameStore.getState().exportGame()!;
+    act(() => {
+      useGameStore.setState({ ...initialGameData });
+      useGameStore.getState().importGame(save);
+    });
+    expect(useGameStore.getState().error).toBeNull();
+    expect(useGameStore.getState().source).toMatchObject({ providers: ['file'], importedClubs: 2 });
+    expect(document.querySelector('img[src="/escudos/brasileirao-2026/bahia.png"]')).toBeInTheDocument();
+    expect(dataRequest).not.toHaveBeenCalled();
+  }, 15000);
+
   it('consulta, seleciona, importa dois clubes, cria carreira, mostra elenco e preserva a origem ao salvar', async () => {
     const user = userEvent.setup(); render(<App />);
     expect(screen.queryByRole('button', { name: /Importação de Dados/ })).not.toBeInTheDocument();

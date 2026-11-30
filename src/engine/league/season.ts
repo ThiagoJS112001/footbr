@@ -6,7 +6,7 @@ import { createRng, randomInt } from '../generators/random.ts';
 import type { Rng } from '../generators/random.ts';
 import { startMatch, stepMatch, matchSnapshot, finishMatch } from '../simulation/simulateMatch.ts';
 import type { MatchSession } from '../simulation/simulateMatch.ts';
-import { simulationConfig } from '../simulation/config.ts';
+import { simulationConfig, usesPositionCompatibility } from '../simulation/config.ts';
 import type { SimulationConfig } from '../simulation/config.ts';
 import { generateSchedule } from './calendar.ts';
 import { leagueConfig as config } from './config.ts';
@@ -29,8 +29,8 @@ export interface SeasonResult {
   matches: Match[];
 }
 
-function pickOrForfeit(team: Team, personality = true): Lineup | null {
-  try { return autoPickLineup(team, undefined, true, personality); }
+function pickOrForfeit(team: Team, simulation: SimulationConfig): Lineup | null {
+  try { return autoPickLineup(team, undefined, true, simulation.personality !== false, !usesPositionCompatibility(simulation)); }
   catch (error) {
     if (error instanceof LineupUnavailableError) return null;
     throw error;
@@ -106,6 +106,17 @@ function updateTeam(team: Team, match: Match | undefined, rng: Rng, seed: number
   };
 }
 
+export function recoverTeam(team: Team, days: number): Team {
+  if (!team.squad.some((player) => player.injury || player.fitness < config.maxFitness)) return team;
+  const recovery = days * config.fitnessRecovery / config.daysBetweenRounds;
+  return { ...team, squad: team.squad.map((player) => {
+    if (!player.injury && player.fitness === config.maxFitness) return player;
+    const remaining = (player.injury?.remainingDays ?? 0) - days;
+    return { ...player, fitness: Math.min(config.maxFitness, player.fitness + recovery),
+      injury: player.injury && remaining > 0 ? { ...player.injury, remainingDays: remaining } : null };
+  }) };
+}
+
 /** Joga a próxima rodada completa e devolve novo estado, sem alterar a entrada.
  * A seed identifica a temporada; use a mesma seed ao continuar rodadas ou saves.
  */
@@ -116,7 +127,7 @@ export interface RoundSession {
   forfeits: Match[];
 }
 
-export function startRound(league: League, seed: number, lineups: Record<string, Lineup> = {}, simulation: SimulationConfig = simulationConfig): RoundSession {
+export function startRound(league: League, seed: number, lineups: Record<string, Lineup> = {}, simulation: SimulationConfig = simulationConfig, detailedTeam?: string): RoundSession {
   createRng(seed); // Validação mesmo quando a temporada já terminou.
   const schedule = league.schedule.length ? league.schedule : generateSchedule(league.teams.map((team) => team.id));
   const roundIndex = schedule.findIndex((round) => round.matches.some((match) => match.status !== 'finished'));
@@ -131,8 +142,8 @@ export function startRound(league: League, seed: number, lineups: Record<string,
     const home = teams.get(fixture.homeTeamId);
     const away = teams.get(fixture.awayTeamId);
     if (!home || !away) throw new Error('Partida referencia clube fora da liga.');
-    const homeLineup = lineups[home.id] ?? pickOrForfeit(home, simulation.personality !== false);
-    const awayLineup = lineups[away.id] ?? pickOrForfeit(away, simulation.personality !== false);
+    const homeLineup = lineups[home.id] ?? pickOrForfeit(home, simulation);
+    const awayLineup = lineups[away.id] ?? pickOrForfeit(away, simulation);
     if (lineups[home.id]) validateLineup(home, homeLineup!);
     if (lineups[away.id]) validateLineup(away, awayLineup!);
     const matchSeed = randomInt(rng, 0, 0xffff_ffff);
@@ -145,7 +156,8 @@ export function startRound(league: League, seed: number, lineups: Record<string,
       });
       continue;
     }
-    const game = startMatch({ ...home, lineup: homeLineup }, { ...away, lineup: awayLineup }, matchSeed, simulation);
+    const compact = detailedTeam !== undefined && home.id !== detailedTeam && away.id !== detailedTeam;
+    const game = startMatch({ ...home, lineup: homeLineup }, { ...away, lineup: awayLineup }, matchSeed, compact ? { ...simulation, compact } : simulation);
     game.id = fixture.id;
     games.push(game);
   }
@@ -167,9 +179,12 @@ export function finishRound(league: League, session: RoundSession, effects: { da
   const rng = createRng((session.seed ^ Math.imul(session.round, config.seedMultiplier)) >>> 0);
   for (let i = 0; i < matches.length; i++) rng(); // As mesmas seeds consumidas ao preparar os jogos.
   const matchByTeam = new Map(matches.flatMap((match) => [[match.homeTeamId, match], [match.awayTeamId, match]] as const));
+  const dated = league.schedule[roundIndex].day !== undefined;
+  const days = effects.days ?? (dated ? 0 : undefined);
+  const recovery = effects.recovery ?? (dated ? 0 : undefined);
   const next: League = {
     ...league,
-    teams: league.teams.map((team) => effects.onlyParticipants && !matchByTeam.has(team.id) ? team : updateTeam(team, matchByTeam.get(team.id), rng, session.seed, effects.days, effects.recovery)),
+    teams: league.teams.map((team) => effects.onlyParticipants && !matchByTeam.has(team.id) ? team : updateTeam(team, matchByTeam.get(team.id), rng, session.seed, days, recovery)),
     schedule: league.schedule.map((entry, index) => index === roundIndex ? { ...entry, matches: fixtures.map((f) => matches.find((m) => m.id === f.id)!) } : entry),
     standings: [],
   };
@@ -177,11 +192,11 @@ export function finishRound(league: League, session: RoundSession, effects: { da
   return next;
 }
 
-export function playRound(league: League, seed: number, lineups: Record<string, Lineup> = {}): League {
+export function playRound(league: League, seed: number, lineups: Record<string, Lineup> = {}, compact = false): League {
   createRng(seed);
   const prepared = league.schedule.length ? league : { ...league, schedule: generateSchedule(league.teams.map((team) => team.id)) };
   if (prepared.schedule.every((r) => r.matches.every((m) => m.status === 'finished'))) return { ...prepared, standings: calculateStandings(prepared, seed) };
-  const session = startRound(prepared, seed, lineups);
+  const session = startRound(prepared, seed, lineups, simulationConfig, compact ? '' : undefined);
   session.games = session.games.map(finishMatch);
   return finishRound(prepared, session);
 }
