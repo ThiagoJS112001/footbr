@@ -11,7 +11,7 @@ import styles from '../App.module.css';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { TransferOffer } from '../../engine/career/types';
 import { activeLoan, canSell, loanAvailability, loanFee, signingInterest } from '../../engine/career/market';
-import { countries, countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
+import { countries, countryOf, leagueCatalog, leagueDefinition } from '../../engine/career/leagueCatalog';
 import { PlayerTraitBadge } from '../components/PlayerTraitBadge';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { ClubBadge } from '../components/ClubBadge';
@@ -151,6 +151,7 @@ export function Market({ team }: { team: Team }) {
   const onLoanIds = useMemo(() => new Set(systems.loans.filter((loan) => loan.status === 'active').map((loan) => loan.playerId)), [systems.loans]);
   const deal = useUiStore((s) => s.marketDealType);
   const negotiationRef = useRef<HTMLElement>(null);
+  const [negotiationError, setNegotiationError] = useState<string | null>(null);
   const { marketPosition: position, marketSearch: search, marketSource: source, marketSelected: selected, marketOffer: offer, marketSalary: salary, marketYears: years, marketAge: age, marketClub: clubId } = useUiStore();
   const { marketCountry: country, marketLeague: leagueId, marketStrength: strength, marketMaxValue: maxValue, marketAvailable: available, marketProspects: prospects } = useUiStore();
   const [tab, setTab] = useState<(typeof marketTabs)[number]['label']>(selected ? 'Minhas negociações' : 'Buscar jogadores');
@@ -180,10 +181,17 @@ export function Market({ team }: { team: Team }) {
   const candidateClubs = new Set(candidates.map((p) => p.currentTeamId));
   const clubOptions = clubs.filter((club) => candidateClubs.has(club.id) && matchesRegion(club.id)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const player = candidates.find((p) => p.id === selected);
-  const choose = (p: Player) => { setSelected(p.id); setOffer(p.currentTeamId ? askingPrice(p) : 0); setSalary(signingInterest(p, team, clubs.find((t) => t.id === p.currentTeamId)).salary); useUiStore.setState({ marketDealType: source === 'loans' ? 'loan' : 'buy' }); setTab('Minhas negociações'); };
+  const choose = (p: Player) => { setNegotiationError(null); setSelected(p.id); setOffer(p.currentTeamId ? askingPrice(p) : 0); setSalary(signingInterest(p, team, clubs.find((t) => t.id === p.currentTeamId)).salary); useUiStore.setState({ marketDealType: source === 'loans' ? 'loan' : 'buy' }); setTab('Minhas negociações'); };
   const ownPlayer = player?.currentTeamId === team.id;
   const onLoan = player ? activeLoan(career, player.id) : null;
   const loanReason = player ? loanAvailability(career, player) : 'Selecione um jogador.';
+  const transferMonths = leagueDefinition(team.leagueId)?.transferMonths.map((month) =>
+    new Date(Date.UTC(2026, month - 1, 1)).toLocaleDateString('pt-BR', { month: 'long', timeZone: 'UTC' })).join(', ');
+  const negotiationBlock = !open
+    ? `Janela de transferências fechada. ${career.settings ? transferMonths ? `Seu clube pode contratar em ${transferMonths}.` : 'Confira o calendário de transferências do seu clube.' : 'Seu clube pode contratar nas rodadas 1–4 e 20–23.'}`
+    : team.budget < 0 ? 'O clube está com saldo negativo. Venda jogadores para voltar a contratar.'
+    : onLoan ? 'Este jogador está emprestado e só pode ser negociado após o retorno.'
+    : deal === 'loan' ? loanReason : null;
   const fee = player ? deal === 'loan' ? loanFee(player) : offer : 0;
   const wage = player && deal === 'loan' ? player.contract?.salary ?? 0 : salary;
   const contractWeeks = league!.schedule.length - currentRound + 1 + (deal === 'buy' ? (years - 1) * league!.schedule.length : 0);
@@ -247,10 +255,17 @@ export function Market({ team }: { team: Team }) {
       {!ownPlayer && <div className={styles.controls}><button className={styles.secondaryButton} aria-pressed={systems.watchlist.some((w) => w.playerId === player.id)} onClick={() => state.watchPlayer(player.id)}>{systems.watchlist.some((w) => w.playerId === player.id) ? 'Deixar de observar' : 'Observar jogador'}</button></div>}
       {ownPlayer ? <div className={styles.controls}><p className={styles.muted}>{onLoan ? `Emprestado por ${clubs.find((t) => t.id === onLoan.fromId)?.name} até o fim da temporada. O contrato pertence ao clube de origem.` : `Um clube interessado paga ${currency(Math.round(player.marketValue * .85 / 1000) * 1000)}. A venda transfere o jogador imediatamente.`}</p><button className={styles.primaryButton} disabled={!open || !!onLoan} onClick={() => sell(player.id)}>Aceitar oferta de venda</button></div>
         : <><div className={styles.controls}><label className={styles.filterLabel}>Tipo de negociação<select value={deal} onChange={(e) => useUiStore.setState({ marketDealType: e.target.value as 'buy' | 'loan' })}><option value="buy">Compra definitiva</option><option value="loan" disabled={!!loanReason}>Empréstimo até o fim da temporada</option></select></label><p className={styles.muted}>{deal === 'buy' ? interest?.description : 'Taxa de 5% do valor de mercado, salário integral e retorno automático ao encerrar a temporada.'}{loanReason && deal === 'buy' ? ` Empréstimo: ${loanReason}` : ''}</p></div>
-          <form className={styles.controls} onSubmit={(e) => { e.preventDefault(); if (deal === 'loan') state.borrow(player.id); else buy(player.id, offer, salary, years); }}>
+          <form className={styles.controls} onSubmit={(e) => {
+            e.preventDefault();
+            if (deal === 'loan') state.borrow(player.id);
+            else buy(player.id, offer, salary, years);
+            setNegotiationError(useGameStore.getState().error);
+          }}>
             {deal === 'buy' && <><label className={styles.filterLabel}>Proposta ao clube (R$)<input type="number" min={0} max={1e12} step={1000} value={offer} onChange={(e) => setOffer(Number(e.target.value))} required /></label><label className={styles.filterLabel}>Salário mensal (R$)<input type="number" min={100} max={1e10} step={100} value={salary} onChange={(e) => setSalary(Number(e.target.value))} required /></label><label className={styles.filterLabel}>Anos de contrato<select value={years} onChange={(e) => setYears(Number(e.target.value))}>{[1, 2, 3, 4, 5].map((year) => <option key={year}>{year}</option>)}</select></label></>}
-            <button className={styles.primaryButton} disabled={!open || team.budget < 0 || !!onLoan || deal === 'loan' && !!loanReason}>{deal === 'loan' ? 'Confirmar empréstimo' : 'Enviar proposta'}</button>
+            <button className={styles.primaryButton} disabled={!!negotiationBlock} aria-describedby={negotiationBlock ? 'negotiation-block' : undefined}>{deal === 'loan' ? 'Confirmar empréstimo' : 'Enviar proposta'}</button>
           </form>
+          {negotiationBlock && <p id="negotiation-block" className={styles.tableNote} role="status">{negotiationBlock}</p>}
+          {negotiationError && <p className={styles.error} role="status">{negotiationError}</p>}
           <div className={styles.dealSummary} aria-label="Custo da contratação"><div><span>{deal === 'loan' ? 'Taxa de empréstimo' : 'Transferência'}</span><strong>{currency(fee)}</strong></div><div><span>Salário mensal</span><strong>{currency(wage)}</strong></div><div><span>Saldo após a taxa</span><strong className={team.budget - fee < wage * 2 ? styles.loss : styles.accent}>{currency(team.budget - fee)}</strong></div><div><span>{deal === 'loan' ? 'Custo estimado até o retorno' : 'Custo estimado do contrato'}</span><strong>{currency(fee + wage * contractWeeks / 4)}</strong></div></div>
           <p className={styles.tableNote}>Nova folha mensal: {currency(team.payroll + wage)}. Reserva sugerida de dois meses: {currency((team.payroll + wage) * 2)}. Custo estimado por {contractWeeks} semanas de liga, sem futuras renovações.{deal === 'buy' ? ` Salário pedido pelo atleta: ${currency(interest!.salary)} por mês.` : ''}</p>
         </>}

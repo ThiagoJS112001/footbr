@@ -6,20 +6,28 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { App } from '../../src/ui/App';
 import { initialGameData, useGameStore } from '../../src/ui/store/gameStore';
 import { decodeSave } from '../../src/engine/save/save';
+import { useUiStore } from '../../src/ui/store/uiStore';
 
 beforeEach(() => useGameStore.setState({ ...initialGameData }));
 afterEach(cleanup);
 
-it('seleciona ligas antes de escolher um clube e abre calendário e mercado internacionais', async () => {
-  const user = userEvent.setup();
+it('explica junto da proposta quando a janela do clube está fechada', () => {
+  const store = useGameStore.getState();
+  store.startNewGame(42, ['BR-A']);
+  store.selectTeam(useGameStore.getState().league!.teams[0].id);
+  const state = useGameStore.getState();
+  useGameStore.setState({ settings: { ...state.settings!, day: 61 }, screen: 'market' });
+  useUiStore.setState({ marketSource: 'free', marketSelected: state.freeAgents[0].id });
   render(<App />);
-  await user.click(screen.getByRole('button', { name: 'Novo jogo' }));
-  expect(screen.getAllByRole('checkbox')).toHaveLength(10);
-  expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(10);
-  await user.click(screen.getByRole('button', { name: 'Desmarcar todas' }));
-  expect(screen.getByRole('button', { name: 'Escolher clube' })).toBeDisabled();
-  await user.click(screen.getByRole('checkbox', { name: /Bundesliga/ }));
-  await user.click(screen.getByRole('button', { name: 'Escolher clube' }));
+  expect(screen.getByRole('button', { name: 'Enviar proposta' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Enviar proposta' })).toHaveAccessibleDescription(/Janela de transferências fechada/);
+  expect(within(screen.getByRole('region', { name: 'Negociação' })).getByRole('status')).toHaveTextContent('janeiro, fevereiro, julho, agosto');
+});
+
+it('preserva calendário e mercado de uma carreira internacional', async () => {
+  const user = userEvent.setup();
+  useGameStore.getState().startNewGame(42, ['GER-1']);
+  render(<App />);
   expect(screen.getAllByRole('button', { name: /^Assumir / })).toHaveLength(18);
   expect(within(screen.getByRole('combobox', { name: /Liga/ })).getAllByRole('option')).toHaveLength(1);
   await user.click(screen.getAllByRole('button', { name: /^Assumir / })[0]);

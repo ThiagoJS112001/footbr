@@ -332,6 +332,7 @@
 .selectionIntro h1 { margin: 6px 0 7px; font-size: clamp(1.85rem, 2.5vw, 2.4rem); font-weight: 800; line-height: 1.08; letter-spacing: -.035em; }
 .selectionIntro p { color: #bacbd2; font-size: .92rem; line-height: 1.55; }
 .selectionFilters { display: grid; grid-template-columns: 1.32fr .85fr 1.05fr 1.3fr auto; align-items: center; gap: 15px; margin-bottom: 17px; padding: 11px 15px; border: 1px solid var(--selection-border); border-radius: 12px; background: #0a202cea; }
+.divisionFilters { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; }
 .selectionFilters > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .selectionFilters > div > svg { color: var(--accent); width: 19px; }
 .selectionFilters label, .selectionCountry { display: grid; gap: 3px; min-width: 0; flex: 1; color: #bacbd2; font-size: .72rem; }

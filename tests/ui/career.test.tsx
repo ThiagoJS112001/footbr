@@ -217,7 +217,8 @@ describe('carreira integrada', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Série B' }));
     const secondDivision = useGameStore.getState().otherLeague!;
-    expect(screen.getByRole('combobox', { name: 'Liga / Competição' })).toHaveValue(secondDivision.id);
+    expect(screen.getByRole('button', { name: 'Série B' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { name: secondDivision.name })).toBeInTheDocument();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Ordenar por' }), 'reputation');
     const topClub = [...secondDivision.teams].sort((a, b) => b.reputation - a.reputation)[0];
     expect(screen.getAllByRole('button', { name: /^Assumir / })[0]).toHaveAccessibleName(`Assumir ${topClub.name}`);
@@ -230,6 +231,14 @@ describe('carreira integrada', () => {
     const table = screen.getByRole('table', { name: 'Jogadores no mercado' });
     await user.click(within(table).getAllByRole('button').find((button) => !['Jogador', 'Idade', 'Força', 'Preço pedido'].some((label) => button.textContent?.startsWith(label)))!);
     expect(screen.getByRole('region', { name: 'Negociação' })).toBeInTheDocument();
+    const proposal = screen.getByRole('spinbutton', { name: 'Proposta ao clube (R$)' });
+    const askingValue = (proposal as HTMLInputElement).value;
+    await user.clear(proposal);
+    await user.type(proposal, '0');
+    await user.click(screen.getByRole('button', { name: 'Enviar proposta' }));
+    expect(within(screen.getByRole('region', { name: 'Negociação' })).getByRole('status')).toHaveTextContent('Contraproposta do clube');
+    await user.clear(proposal);
+    await user.type(proposal, askingValue);
     await user.click(screen.getByRole('button', { name: 'Enviar proposta' }));
     expect(useGameStore.getState().error).toBeNull();
     const team = useGameStore.getState().league!.teams.find((t) => t.id === useGameStore.getState().selectedTeamId)!;

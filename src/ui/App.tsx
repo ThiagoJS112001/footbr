@@ -20,7 +20,6 @@ import { CoachScreen } from './screens/Coach';
 import { SeasonAwardsScreen } from './screens/Awards';
 import { seasonComplete } from '../engine/career/progression';
 
-const BaseEditor = lazy(() => import('./screens/BaseEditor').then(({ BaseEditor }) => ({ default: BaseEditor })));
 const DataImport = lazy(() => import('./screens/DataImport').then(({ DataImport }) => ({ default: DataImport })));
 const History = lazy(() => import('./screens/History').then(({ History }) => ({ default: History })));
 const loadingScreen = <p role="status">Carregando…</p>;
@@ -47,11 +46,7 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  if (screen === 'base-editor' || screen === 'data-import') {
-    return <Suspense fallback={loadingScreen}>
-      {screen === 'base-editor' ? <BaseEditor /> : <DataImport />}
-    </Suspense>;
-  }
+  if (screen === 'data-import') return <Suspense fallback={loadingScreen}><DataImport /></Suspense>;
   if (screen === 'league-selection') return <LeagueSelection />;
   if (screen === 'menu' || !league) return <Menu />;
   const team = league.teams.find((candidate) => candidate.id === selectedTeamId);

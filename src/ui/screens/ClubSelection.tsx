@@ -10,6 +10,7 @@ import styles from '../App.module.css';
 import { clubProfile, profileInfo } from '../../engine/models/personality';
 import { countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
 import { worldLeagues } from '../../engine/career/world';
+import { editionLabel } from '../../data/editionCatalog';
 
 const sortLabels = { strength: 'Força do elenco', reputation: 'Reputação', name: 'Nome do clube' };
 const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -30,7 +31,9 @@ export function ClubSelection({ league: primary }: { league: League }) {
   const selectTeam = useGameStore((state) => state.selectTeam);
   const navigate = useGameStore((state) => state.navigate);
   const source = useGameStore((state) => state.source);
-  const isFileBase = source?.providers.includes('file');
+  const edition = source?.edition;
+  const isFileBase = !edition && source?.providers.includes('file');
+  const showCompetition = !!(settings || source);
   const error = useGameStore((state) => state.error);
   const term = normalize(query.trim());
   const clubs = league.teams
@@ -42,19 +45,19 @@ export function ClubSelection({ league: primary }: { league: League }) {
       return a.team.name.localeCompare(b.team.name, 'pt-BR');
     });
   return <main className={styles.selection}>
-    <header className={styles.selectionTop}><Brand /><button className={styles.textButton} onClick={() => navigate(settings ? 'league-selection' : 'menu')}>{settings ? '← Selecionar ligas' : '← Voltar ao início'}</button></header>
+    <header className={styles.selectionTop}><Brand /><button className={styles.textButton} onClick={() => navigate(edition ? 'league-selection' : 'menu')}>{edition ? '← Voltar às ligas' : '← Voltar ao início'}</button></header>
     <div className={styles.selectionIntro}>
-      <span className={styles.eyebrow}>{isFileBase ? 'BRASILEIRÃO SÉRIE A 2026 · TESTE' : 'NOVO JOGO · ESCOLHA DO CLUBE'}</span>
+      <span className={styles.eyebrow}>{edition ? editionLabel(edition) : isFileBase ? 'BRASILEIRÃO SÉRIE A 2026 · TESTE' : 'NOVO JOGO · ESCOLHA DO CLUBE'}</span>
       <h1>Onde começa a sua história?</h1>
-      <p>{isFileBase ? 'Assuma Bahia ou Flamengo com os elencos da planilha e os escudos ilustrativos.' : 'Escolha uma liga, filtre os clubes e assuma o comando do seu time.'}</p>
+      <p>{isFileBase ? 'Assuma Bahia ou Flamengo com os elencos da planilha e os escudos ilustrativos.' : settings ? 'Escolha uma liga e assuma o comando do seu time.' : 'Escolha uma divisão e assuma o comando do seu time.'}</p>
     </div>
-    <div className={styles.selectionFilters}>
-      {!isFileBase && <div><Icon name="cup" /><label>Liga / Competição
+    <div className={showCompetition ? styles.selectionFilters : `${styles.selectionFilters} ${styles.divisionFilters}`}>
+      {showCompetition && !isFileBase && <div><Icon name="cup" /><label>Liga / Competição
         <select value={league.id} onChange={(event) => setDivisionId(event.target.value)}>
           {divisions.map((item) => <option key={item.id} value={item.id}>{settings ? `${countryOf(item.teams[0].countryId).name} · ` : ''}{item.name}</option>)}
         </select>
       </label></div>}
-      <div><span aria-hidden="true">{country.flag}</span><span className={styles.selectionCountry}>País<strong>{country.name}</strong></span></div>
+      {showCompetition && <div><span aria-hidden="true">{country.flag}</span><span className={styles.selectionCountry}>País<strong>{country.name}</strong></span></div>}
       <div><ArrowDownUp aria-hidden="true" /><label>Ordenar por
         <select value={sort} onChange={(event) => setSort(event.target.value as keyof typeof sortLabels)}>
           <option value="strength">{sortLabels.strength}</option>
@@ -65,7 +68,7 @@ export function ClubSelection({ league: primary }: { league: League }) {
       <label className={styles.selectionSearch}><Search size={18} aria-hidden="true" />
         <input type="search" aria-label="Buscar clube" placeholder="Buscar clube..." value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
-      <output>{clubs.length} {clubs.length === 1 ? 'clube' : 'clubes'} · 1 competição</output>
+      <output>{clubs.length} {clubs.length === 1 ? 'clube' : 'clubes'}</output>
     </div>
     {!settings && !isFileBase && <nav className={styles.selectionDivisions} aria-label="Divisões">
       {divisions.map((item) => <button key={item.id} aria-pressed={league.id === item.id} onClick={() => setDivisionId(item.id)}>
@@ -89,6 +92,7 @@ export function ClubSelection({ league: primary }: { league: League }) {
         <div className={styles.clubCardBottom}><span>Reputação <strong>{team.reputation}<small> / 100</small></strong></span><span className={styles.chooseClub}>Assumir clube <Icon name="arrow" /></span></div>
       </button>)}
     </div>
-    <p className={styles.selectionFootnote}>{source ? `${source.importedClubs} clubes importados · ${source.fictionalClubs} clubes fictícios complementares. Atributos, finanças e contratos são simulação.${isFileBase ? '' : ' Base independente: atualizações da API não alteram esta carreira.'}` : 'Todos os clubes e jogadores são fictícios. Uma temporada, infinitas possibilidades.'}</p>
+    <p className={styles.selectionFootnote}>{edition ? `${edition.clubCount} clubes · ${edition.playerCount.toLocaleString('pt-BR')} jogadores na base local. ${edition.status === 'provisional' ? 'Todos os dados desta base de teste são fictícios.' : 'Atributos, finanças e contratos são simulação.'}`
+      : source ? `${source.importedClubs} clubes importados · ${source.fictionalClubs} clubes fictícios complementares. Atributos, finanças e contratos são simulação.${isFileBase ? '' : ' Base independente: atualizações da API não alteram esta carreira.'}` : 'Todos os clubes e jogadores são fictícios. Uma temporada, infinitas possibilidades.'}</p>
   </main>;
 }

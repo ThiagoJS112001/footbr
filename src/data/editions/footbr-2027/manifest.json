@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "footbr-2027",
+  "name": "FootBR 2027",
+  "status": "provisional",
+  "referenceDate": "2027-03-01",
+  "catalogVersion": 1,
+  "initialSeed": 20270301,
+  "clubCount": 202,
+  "playerCount": 5050,
+  "competitions": [
+    "BR-A",
+    "BR-B",
+    "BR-C",
+    "ENG-1",
+    "ESP-1",
+    "ITA-1",
+    "GER-1",
+    "FRA-1",
+    "POR-1",
+    "ARG-1"
+  ],
+  "origin": "Clubes e jogadores fictícios gerados pelo FootBR para validar a infraestrutura.",
+  "license": null
+}

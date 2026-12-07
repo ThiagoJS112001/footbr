@@ -1,12 +1,13 @@
 import { createCareer } from '../../src/engine/career/career';
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DataTable } from '../../src/ui/components/DataTable';
 import type { Column } from '../../src/ui/components/DataTable';
 import { ClubSelection } from '../../src/ui/screens/ClubSelection';
+import { BaseEditor } from '../../src/ui/screens/BaseEditor';
 import { Squad } from '../../src/ui/screens/Squad';
 import { App } from '../../src/ui/App';
 import { initialGameData, saveKey, useGameStore } from '../../src/ui/store/gameStore';
@@ -130,7 +131,7 @@ describe('componentes da interface', () => {
       store.selectTeam(team.id);
       useGameStore.setState({ ...initialGameData });
       render(<App />);
-      expect(screen.getByRole('button', { name: `Carregar save automático de ${team.name}` })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: /Carregar save/ })).not.toBeInTheDocument();
       await userEvent.setup().click(screen.getByRole('button', { name: 'Continuar jogo' }));
       expect(screen.getByRole('heading', { name: 'Central do Clube' })).toBeInTheDocument();
       expect(useGameStore.getState().selectedTeamId).toBe(team.id);
@@ -142,9 +143,23 @@ describe('componentes da interface', () => {
 
   it('permite novo jogo, escolha, navegação e avanço de rodada pelo painel', async () => {
     const user = userEvent.setup();
-    useGameStore.getState().startNewGame(42);
     render(<App />);
-    expect(screen.getAllByRole('button', { name: /^Assumir / })).toHaveLength(20);
+    expect(screen.queryByRole('button', { name: 'Editor de clubes e elencos' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Saves locais' })).not.toBeInTheDocument();
+    const randomSeed = vi.spyOn(crypto, 'getRandomValues').mockReturnValueOnce(Uint32Array.of(42));
+    await user.click(screen.getByRole('button', { name: 'Novo jogo' }));
+    randomSeed.mockRestore();
+    expect(screen.queryByRole('combobox', { name: /Liga|País/ })).not.toBeInTheDocument();
+    const divisionNav = within(screen.getByRole('navigation', { name: 'Divisões' }));
+    expect(divisionNav.getAllByRole('button')).toHaveLength(3);
+    const clubNames = new Set<string>();
+    for (const division of ['Série B', 'Série C', 'Série A']) {
+      await user.click(divisionNav.getByRole('button', { name: division }));
+      const clubs = screen.getAllByRole('button', { name: /^Assumir / });
+      expect(clubs).toHaveLength(20);
+      for (const club of clubs) clubNames.add(club.getAttribute('aria-label')!);
+    }
+    expect(clubNames.size).toBe(60);
     await user.click(screen.getAllByRole('button', { name: /^Assumir / })[0]);
     act(() => useGameStore.getState().sponsor('raiz'));
     const teamId = useGameStore.getState().selectedTeamId!;
@@ -295,16 +310,16 @@ describe('componentes da interface', () => {
 
   it('aplica as alterações do editor à seleção e ao elenco de uma nova carreira', async () => {
     const user = userEvent.setup();
-    render(<App />);
-    await user.click(screen.getByRole('button', { name: 'Editor de clubes e elencos' }));
-    const clubName = await screen.findByRole('textbox', { name: 'Nome do clube' });
+    const { rerender } = render(<BaseEditor />);
+    const clubName = screen.getByRole('textbox', { name: 'Nome do clube' });
     const playerName = screen.getByRole('textbox', { name: 'Jogador 1' });
     await user.clear(clubName);
     await user.type(clubName, 'Clube de Teste');
     await user.clear(playerName);
     await user.type(playerName, 'Goleiro de Teste');
     await user.click(screen.getByRole('button', { name: 'Jogar com esta base' }));
-    await user.click(await screen.findByRole('button', { name: 'Assumir Clube de Teste' }));
+    rerender(<App />);
+    await user.click(screen.getByRole('button', { name: 'Assumir Clube de Teste' }));
     await user.click(screen.getByRole('button', { name: 'Elenco' }));
     expect(screen.getByRole('table', { name: 'Elenco do clube' })).toHaveTextContent('Goleiro de Teste');
   });

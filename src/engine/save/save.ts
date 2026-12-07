@@ -11,6 +11,7 @@ import { createSystems } from '../career/bootstrap';
 import { careerConfig } from '../career/config';
 import { initialRivalries } from '../career/stories';
 import { catalogImageUrl } from '../../data/catalog';
+import { editionClubCount, editionDatabaseVersion, isEditionManifest } from '../../data/editionCatalog';
 import { awardConfig, sponsorAwardKinds } from '../career/awardTypes';
 import type { AwardCampaign, AwardSelection } from '../career/awardTypes';
 import { competitionSchedule, configuredRules } from '../career/international';
@@ -88,10 +89,18 @@ const league = shape({ id: text, name: text, competitionId: optional(text), team
 const command: Check = (v) => object(v) && range(0, 89)(v.minute) && (v.type === 'style' && oneOf('defensive', 'balanced', 'attacking')(v.style)
   || v.type === 'substitution' && text(v.outId) && text(v.inId) && (v.freePositioning === undefined || v.freePositioning === true)
   || v.type === 'formation' && oneOf(...formations)(v.formation) || v.type === 'position' && text(v.playerId) && range(0, 10)(v.slot));
+const sourceSeason = { name: text, year: range(1900, 2200) };
+const sourceCommon: Record<string, Check> = { id: text, snapshotId: text, createdAt: text, simulation: simulationConfig };
+const classicSource = shape({ ...sourceCommon, providers: list(provider, 2),
+  seasons: list(shape({ ...sourceSeason, division: oneOf(1, 2) }), 2), importedClubs: range(1, 40), fictionalClubs: range(0, 59) });
+const editionSource = shape({ ...sourceCommon, edition: isEditionManifest, providers: list(provider, 3),
+  seasons: list(shape({ ...sourceSeason, leagueId: text, division: oneOf(1, 2, 3) }), leagueCatalog.length),
+  importedClubs: oneOf(editionClubCount), fictionalClubs: oneOf(0) });
+const careerSource: Check = (value) => object(value) && (value.edition === undefined ? classicSource(value) : editionSource(value));
 const career = shape({ league, otherLeague: league, extraLeague: optional(league), selectedTeamId: text, seed: range(0, 0xffff_ffff), season: range(1, 1000), lineup: nullable(lineup),
   additionalLeagues: optional(list(league, leagueCatalog.length - 3)),
-  settings: optional(shape({ activeLeagueIds: list(oneOf(...leagueCatalog.map((item) => item.id)), leagueCatalog.length), startDate: oneOf(defaultStartDate), databaseVersion: oneOf(1), day: range(0, seasonDays - 1) })),
-  source: optional(shape({ id: text, snapshotId: text, createdAt: text, providers: list(provider, 2), seasons: list(shape({ name: text, year: range(1900, 2200), division: oneOf(1, 2) }), 2), simulation: simulationConfig, importedClubs: range(1, 40), fictionalClubs: range(0, 59) })),
+  settings: optional(shape({ activeLeagueIds: list(oneOf(...leagueCatalog.map((item) => item.id)), leagueCatalog.length), startDate: oneOf(defaultStartDate), databaseVersion: oneOf(1, editionDatabaseVersion), day: range(0, seasonDays - 1) })),
+  source: optional(careerSource),
   finances: list(shape({ teamId: optional(text), season: integer, round: integer, description: text, amount: number, balance: number }), 300000),
   history: list(shape({ teamId: optional(text), teamName: optional(text), cupChampion: optional(text), season: integer, division: oneOf(1, 2, 3), position: integer, points: integer, champion: text, topScorer: text, promoted: list(text, 4), relegated: list(text, 4) }), 1000),
   freeAgents: list(player, 1000), news: list(text, 20) });
@@ -177,9 +186,20 @@ export function decodeSave(raw: string): SaveData {
   const divisions = worldLeagues(c);
   const allLeagues = allWorldLeagues(c);
   if ((parsed.version === 3) !== !!c.settings || !c.settings && (c.additionalLeagues || allLeagues.some((league) => league.competitionId))) throw new Error('Estrutura da carreira inválida.');
+  if ((c.settings?.databaseVersion === editionDatabaseVersion) !== !!c.source?.edition) throw new Error('Versão do catálogo da carreira inválida.');
   if (c.settings && (allLeagues.length !== leagueCatalog.length || new Set(allLeagues.map((league) => league.competitionId)).size !== leagueCatalog.length
     || !c.settings.activeLeagueIds.length || new Set(c.settings.activeLeagueIds).size !== c.settings.activeLeagueIds.length || !divisions.includes(c.league))) throw new Error('Seleção de ligas inválida.');
   const allTeams = worldTeams(c);
+  if (c.source?.edition) {
+    const { source } = c;
+    const providers = new Set(allTeams.map((team) => team.identity?.provider));
+    const editions = new Map(source.seasons.map((season) => [season.leagueId, season]));
+    if (providers.has(undefined) || providers.size !== source.providers.length || !source.providers.every((provider) => providers.has(provider))
+      || editions.size !== leagueCatalog.length || leagueCatalog.some((definition) => {
+        const entry = editions.get(definition.id);
+        return !entry || entry.division !== definition.division || entry.name !== definition.name;
+      }) || c.source.edition.status === 'official' && providers.has('demo')) throw new Error('Origem do catálogo da carreira inválida.');
+  }
   const ids = allTeams.map((t) => t.id);
   const players = [...allTeams.flatMap((t) => t.squad), ...c.freeAgents];
   if (new Set(ids).size !== (c.settings ? ids.length : divisions.length * 20) || new Set(players.map((p) => p.id)).size !== players.length

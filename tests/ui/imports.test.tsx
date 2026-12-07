@@ -44,10 +44,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('fluxo administrativo de importação', () => {
-  it('abre a amostra do Brasileirão pelo menu, com os elencos e escudos da planilha', async () => {
+  it('preserva os elencos, os escudos e o save da amostra do Brasileirão fora do menu inicial', async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(screen.getByRole('button', { name: 'Brasileirão Série A 2026 · Teste' }));
+    expect(screen.queryByRole('button', { name: 'Brasileirão Série A 2026 · Teste' })).not.toBeInTheDocument();
+    act(() => useGameStore.getState().startBrasileiraoGame());
     const bahia = screen.getByRole('button', { name: 'Assumir Esporte Clube Bahia' });
     const flamengo = screen.getByRole('button', { name: 'Assumir Clube de Regatas do Flamengo' });
     expect(screen.getAllByRole('button', { name: /^Assumir / })).toHaveLength(2);
@@ -85,7 +86,6 @@ describe('fluxo administrativo de importação', () => {
   it('consulta, seleciona, importa dois clubes, cria carreira, mostra elenco e preserva a origem ao salvar', async () => {
     const user = userEvent.setup(); render(<App />);
     expect(screen.queryByRole('button', { name: /Importação de Dados/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Editor de clubes e elencos' })).toBeInTheDocument();
     act(() => useGameStore.getState().navigate('data-import'));
     expect(await screen.findByRole('heading', { name: 'Importação de Dados' })).toBeInTheDocument();
     expect(await screen.findByText('DEMONSTRAÇÃO FICTÍCIA · sem chave configurada')).toBeInTheDocument();

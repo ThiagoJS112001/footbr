@@ -10,11 +10,14 @@ import type { LeagueDefinition } from './leagueCatalog';
 import { importedTeam } from './imported';
 import { validateSimulation } from '../../data/catalog';
 import type { CatalogClub, CatalogSnapshot } from '../../data/catalog';
+import { editionCatalogErrors, editionDatabaseVersion } from '../../data/editionCatalog';
+import type { EditionManifest } from '../../data/editionCatalog';
 
 const clubNames = ['Horizonte', 'Estrela', 'União', 'Aurora', 'Atlético', 'Ferroviário', 'Esportivo', 'Marítimo', 'Esperança', 'Olimpo', 'Vale', 'Vitória', 'Pioneiro', 'Riviera'];
 
 export interface InternationalCatalog extends Omit<CatalogSnapshot, 'seasons'> {
   leagues: { leagueId: string; year: number; clubs: CatalogClub[] }[];
+  edition?: EditionManifest;
 }
 
 function indexCatalog(catalog: InternationalCatalog) {
@@ -75,18 +78,33 @@ export function configuredLeague(definition: LeagueDefinition, clubs: Team[], ac
 export function createInternationalCareer(seed: number, selected: readonly string[], catalog?: InternationalCatalog): Career {
   const activeLeagueIds = leagueCatalog.filter((league) => selected.includes(league.id)).map(({ id }) => id);
   if (!activeLeagueIds.length || activeLeagueIds.length !== new Set(selected).size) throw new Error('Selecione pelo menos uma liga válida.');
-  const base = createCareer(seed, true);
+  const edition = catalog?.edition;
+  if (edition) {
+    const errors = editionCatalogErrors(catalog);
+    if (errors.length) throw new Error(`Catálogo ${edition.name} inválido. ${errors[0]}`);
+  }
+  const initialSeed = edition?.initialSeed ?? seed;
+  const base = createCareer(initialSeed, true);
   const domestic = worldLeagues(base);
   const catalogLeagues = catalog && indexCatalog(catalog);
   const leagues = leagueCatalog.map((definition, index) => {
-    const baseTeams = definition.country === 'BR' ? domestic.find((league) => league.teams[0].division === definition.division)!.teams : foreignClubs(definition, seed, index);
-    const edition = catalogLeagues?.get(definition.id);
-    const teams = catalog && edition ? baseTeams.map((team, slot) => edition.clubs[slot]
-      ? importedTeam(edition.clubs[slot], team, catalog, seed, catalog.simulation, edition.year) : team) : baseTeams;
+    const baseTeams = definition.country === 'BR' ? domestic.find((league) => league.teams[0].division === definition.division)!.teams : foreignClubs(definition, initialSeed, index);
+    const entry = catalogLeagues?.get(definition.id);
+    const teams = catalog && entry ? baseTeams.map((team, slot) => entry.clubs[slot]
+      ? importedTeam(entry.clubs[slot], team, catalog, initialSeed, catalog.simulation, entry.year, edition?.referenceDate) : team) : baseTeams;
     return configuredLeague(definition, teams, activeLeagueIds, seed);
   });
-  const career = { ...base, ...arrangeDivisions(leagues, leagues.find((league) => activeLeagueIds.includes(league.id))!),
-    settings: { activeLeagueIds, startDate: defaultStartDate, databaseVersion: 1, day: 0 } };
+  const career: Career = { ...base, ...arrangeDivisions(leagues, leagues.find((league) => activeLeagueIds.includes(league.id))!), seed,
+    settings: { activeLeagueIds, startDate: defaultStartDate, databaseVersion: edition ? editionDatabaseVersion : 1, day: 0 } };
+  if (edition && catalog) {
+    career.freeAgents = [];
+    career.source = {
+      id: catalog.id, snapshotId: catalog.id, createdAt: catalog.createdAt,
+      providers: [...new Set(catalog.leagues.flatMap(({ clubs }) => clubs.map(({ provider }) => provider)))],
+      seasons: leagues.map((league) => ({ leagueId: league.id, name: league.name, year: catalogLeagues!.get(league.id)!.year, division: league.teams[0].division })),
+      simulation: { ...catalog.simulation }, importedClubs: edition.clubCount, fictionalClubs: 0, edition: structuredClone(edition),
+    };
+  }
   return { ...career, systems: createSystems(career) };
 }
 

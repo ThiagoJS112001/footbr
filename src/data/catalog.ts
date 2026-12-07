@@ -1,3 +1,6 @@
+import type { PlayerAttributes } from '../engine/models/Player';
+import type { EditionManifest } from './editionCatalog';
+
 /** Identidade obtida do provedor. Nunca contém atributos ou contratos simulados. */
 export type Provider = 'api-football' | 'demo' | 'file';
 export interface ImageRef {
@@ -6,12 +9,13 @@ export interface ImageRef {
   license: string | null;
 }
 export function catalogImageUrl(value: string): string | null {
-  if (/^\/api\/media\/[a-f0-9-]+$/.test(value) || /^\/escudos\/brasileirao-2026\/[a-z0-9-]+\.png$/.test(value)) return value;
+  if (/^\/api\/media\/[a-f0-9-]+$/.test(value) || /^\/escudos\/brasileirao-2026\/[a-z0-9-]+\.png$/.test(value) || isEditionImage(value)) return value;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && url.hostname === 'media.api-sports.io' ? url.href : null;
   } catch { return null; }
 }
+export const isEditionImage = (value: string) => /^\/(?:escudos|fotos)\/footbr-2027\/[a-z0-9-]+\.(?:png|webp|jpg)$/.test(value);
 export interface ClubFacts {
   externalId: number;
   name: string;
@@ -32,13 +36,17 @@ export interface PlayerFacts {
   number: number | null;
   image: ImageRef;
 }
-export interface CatalogPlayer extends PlayerFacts { id: string }
+export interface CatalogPlayer extends PlayerFacts {
+  id: string;
+  initial?: { targetOverall?: number; attributes?: PlayerAttributes; potential?: number };
+}
 export interface CatalogClub extends ClubFacts {
   id: string;
   provider: Provider;
   players: CatalogPlayer[];
   rosterKind: 'current' | 'season-participants' | 'demo';
   updatedAt: string;
+  targetOverall?: number;
 }
 export interface CompetitionOption {
   externalId: number;
@@ -86,10 +94,11 @@ export interface CareerSource {
   snapshotId: string;
   createdAt: string;
   providers: Provider[];
-  seasons: { name: string; year: number; division: number }[];
+  seasons: { name: string; year: number; division: number; leagueId?: string }[];
   simulation: SimulationConfig;
   importedClubs: number;
   fictionalClubs: number;
+  edition?: EditionManifest;
 }
 export interface ImportedIdentity<T> {
   catalogId: string;

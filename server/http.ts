@@ -15,7 +15,8 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 const mimes: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
-export function createAppServer(service: ImportService, dist = resolve('dist'), desktopToken?: string) {
+export function createAppServer(imports: ImportService | (() => ImportService), dist = resolve('dist'), desktopToken?: string) {
+  let currentService: ImportService | undefined;
   return createServer(async (req, res) => {
     const json = (data: unknown, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -25,6 +26,11 @@ export function createAppServer(service: ImportService, dist = resolve('dist'), 
       const url = new URL(req.url ?? '/', 'http://localhost');
       const path = url.pathname;
       if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) { json({ error: 'Origem não autorizada.' }, 403); return; }
+      if (!path.startsWith('/api/')) {
+        if (req.method === 'GET') return serveStatic(dist, path, res);
+        return json({ error: 'Método não permitido.' }, 405);
+      }
+      const service = typeof imports === 'function' ? currentService ??= imports() : imports;
       if (req.method === 'GET' && path === '/api/status') return json(service.status());
       if (req.method === 'GET' && path === '/api/countries') return json(await service.provider.countries());
       if (req.method === 'GET' && path === '/api/competitions') return json(await service.provider.competitions((url.searchParams.get('country') ?? 'Brazil').slice(0, 100)));
@@ -85,9 +91,7 @@ export function createAppServer(service: ImportService, dist = resolve('dist'), 
         service.database.setImage(image[1], { sourceUrl: entity.image.sourceUrl, displayUrl, license: body.license.trim() });
         return json({ ok: true });
       }
-      if (path.startsWith('/api/')) return json({ error: 'Rota não encontrada.' }, 404);
-      if (req.method === 'GET') return serveStatic(dist, path, res);
-      json({ error: 'Método não permitido.' }, 405);
+      return json({ error: 'Rota não encontrada.' }, 404);
     } catch (error) { json({ error: error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Dados JSON inválidos.' }, 400); }
   });
 }

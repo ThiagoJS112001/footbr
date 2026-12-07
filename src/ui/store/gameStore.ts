@@ -37,9 +37,10 @@ import { createInternationalCareer } from '../../engine/career/international';
 import { advanceCalendar } from '../../engine/career/internationalCalendar';
 import { coachSuspended } from '../../engine/career/coach';
 import { seasonDays } from '../../engine/career/leagueCatalog';
+import { loadFootbr2027 } from '../../data/editions/footbr-2027';
 
 export type GameScreen = 'dashboard' | 'squad' | 'lineup' | 'match' | 'standings' | 'calendar' | 'market' | 'finances' | 'history' | 'cup' | 'academy' | 'board' | 'compare' | 'coach' | 'awards';
-export type Screen = 'menu' | 'league-selection' | 'club-selection' | 'data-import' | 'base-editor' | GameScreen;
+export type Screen = 'menu' | 'league-selection' | 'club-selection' | 'data-import' | GameScreen;
 export { saveKey } from './saveSlots';
 
 interface GameData extends Omit<Career, 'league' | 'otherLeague' | 'seed'> {
@@ -69,6 +70,7 @@ interface GameActions {
   borrow: (id: string) => void;
   counter: (id: string, amount: number) => void;
   startNewGame: (seed?: number, leagues?: string[]) => void;
+  startEditionGame: (leagues: string[], seed?: number) => Promise<void>;
   startImportedGame: (career: Career) => void;
   startBrasileiraoGame: () => void;
   startCustomGame: (career: Career) => void;
@@ -264,6 +266,17 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         set({ ...initialGameData, ...(leagues ? createInternationalCareer(seed, leagues) : createCareer(seed, true)), screen: 'club-selection' });
       } catch (error) { fail(error); }
     },
+    startEditionGame: async (leagues, providedSeed) => {
+      if (get().live || get().isAdvancing) return;
+      set({ isAdvancing: true, error: null });
+      try {
+        const catalog = await loadFootbr2027();
+        const seed = providedSeed ?? crypto.getRandomValues(new Uint32Array(1))[0];
+        const career = createInternationalCareer(seed, leagues, catalog);
+        resetUiPreferences();
+        set({ ...initialGameData, ...career, screen: 'club-selection' });
+      } catch (error) { set({ isAdvancing: false }); fail(error); }
+    },
     selectTeam: (teamId) => {
       if (get().screen !== 'club-selection') return;
       const { league, otherLeague, extraLeague, additionalLeagues, settings } = get();
@@ -285,7 +298,7 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
     },
     navigate: (screen) => {
       if (screen === 'league-selection' && (get().live || get().isAdvancing)) return;
-      if (screen !== 'menu' && screen !== 'data-import' && screen !== 'base-editor' && screen !== 'league-selection' && (!get().league || !get().selectedTeamId)) return;
+      if (screen !== 'menu' && screen !== 'data-import' && screen !== 'league-selection' && (!get().league || !get().selectedTeamId)) return;
       if (screen === 'awards' && !get().live && !get().isAdvancing) {
         const prior = careerOf(get());
         if (!seasonComplete(prior)) return;

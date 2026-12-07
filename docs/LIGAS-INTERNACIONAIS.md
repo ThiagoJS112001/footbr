@@ -1,6 +1,6 @@
 # Ligas internacionais no FootBR
 
-Em **Novo jogo → Selecionar Ligas**, escolha os campeonatos jogáveis e avance para a escolha do clube. A carreira guarda a seleção no save. Os clubes das demais ligas ficam disponíveis para negociações e para o mercado de jovens. Seus elencos envelhecem, se desenvolvem e se renovam entre temporadas. A simulação de segundo plano atualiza as finanças com uma estimativa operacional e dispensa a geração de partidas e estatísticas individuais.
+Em **Experimentar catálogo local → Selecionar Ligas**, escolha os campeonatos jogáveis e avance para a escolha do clube. A base provisória do FootBR 2027 acompanha o jogo. A carreira guarda a seleção no save. Os clubes das demais ligas ficam disponíveis para negociações e para o mercado de jovens. Seus elencos envelhecem, se desenvolvem e se renovam entre temporadas. A simulação de segundo plano atualiza as finanças com uma estimativa operacional e dispensa a geração de partidas e estatísticas individuais.
 
 | País | Campeonatos | Clubes por liga | Formato inicial |
 | --- | --- | ---: | --- |
@@ -21,7 +21,7 @@ O Mercado usa uma moeda interna em reais. País, força da liga, reputação, mi
 
 ## Dados e compatibilidade
 
-Os clubes internacionais iniciais são fictícios. `createInternationalCareer` também aceita um catálogo normalizado que associa clubes e elencos a IDs de competição. O catálogo reaproveita a validação dos vínculos de jogadores e o modelo de identidade e licenças do importador existente. A interface de importação continua disponível pelo fluxo brasileiro já existente. Um importador internacional de Excel ou CSV pode fornecer esse mesmo catálogo.
+A edição provisória distribui um catálogo fictício materializado. `createInternationalCareer` recebe o catálogo normalizado que associa clubes e elencos a IDs de competição. O [guia do catálogo local](CATALOGO-LOCAL.md) descreve a preparação e a validação de dados antes de distribuir a edição.
 
 O save internacional usa a versão 3. As classificações e os jogos futuros são reconstruídos ao carregar. Saves antigos das versões 1 e 2 continuam usando seus calendários e elencos brasileiros. O navegador usa IndexedDB para slots internacionais grandes. A partida em andamento salva minuto, escalações e decisões separadamente da carreira comprimida. Permanecem disponíveis a exportação JSON, o save automático e três slots manuais.
 

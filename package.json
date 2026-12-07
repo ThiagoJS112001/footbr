@@ -13,11 +13,13 @@
     "dev": "node scripts/dev.mjs",
     "server": "node --env-file-if-exists=.env --import tsx server/index.ts",
     "start": "node --env-file-if-exists=.env --import tsx server/index.ts",
+    "prebuild": "npm run catalog -- validate",
     "build": "tsc --noEmit && vite build",
     "build:desktop": "npm run build && esbuild desktop/backend.ts --bundle --platform=node --target=node24 --outfile=desktop/backend.cjs",
     "desktop": "npm run build:desktop && electron .",
     "installer:windows": "npm run build:desktop && electron-forge make --platform=win32 --arch=x64",
     "test": "vitest run",
+    "catalog": "node scripts/catalog-edition.mjs",
     "gen-league": "node --experimental-strip-types scripts/gen-league.mjs",
     "sim-match": "node --experimental-strip-types scripts/sim-match.mjs",
     "sim-season": "node --experimental-strip-types scripts/sim-season.mjs"

@@ -11,7 +11,9 @@ npm test
 npm run build
 ```
 
-Requer **Node.js 22.19 ou superior**. `npm run dev` inicia a interface e o backend local de importação. Sem chave, **Importação de Dados**, no menu inicial, oferece dois clubes fictícios por divisão para testar o fluxo completo. Em **Novo jogo**, escolha até dez ligas em oito países. A base fictícia brasileira faz parte desse universo. [Ligas internacionais](docs/LIGAS-INTERNACIONAIS.md)
+Requer **Node.js 22.19 ou superior**. `npm run dev` inicia a interface e o backend local. **Novo jogo** gera 60 clubes fictícios, divididos entre as Séries A, B e C da Liga dos Horizontes, e abre a escolha do clube.
+
+**Experimentar catálogo local** abre a seleção das dez ligas com a base provisória do FootBR 2027. O catálogo faz parte do jogo e a carreira funciona offline. Para ocultar o botão na compilação, defina `VITE_FOOTBR_EXPERIMENTAL_CATALOG=false`. A preparação e validação da edição estão documentadas no [guia do catálogo local](docs/CATALOGO-LOCAL.md).
 
 ## Aplicativo para Windows
 
@@ -43,8 +45,6 @@ Na Central, **J** joga uma rodada. Durante a partida ao vivo, **Espaço** pausa 
 
 No elenco, clique no nome para ver atributos, estatísticas de cada temporada, títulos e contrato. Use **Comparar jogadores** antes de trocar um titular ou contratar. Renove contratos antes de começar outra temporada: atletas sem renovação ficam livres. No mercado, clique no nome para negociar e consulte as propostas recebidas.
 
-No menu inicial, abra o **Editor de clubes e elencos** para alterar o nome dos clubes e o nome, a idade, a posição e a força dos jogadores na base fictícia. Você pode importar ou exportar a base em JSON e usá-la em uma nova carreira.
-
 A copa nacional entra no fluxo de **Avançar** após as rodadas 4, 8, 14, 20, 28 e 36. O campeão da copa nacional e os primeiros colocados da Divisão 1 se classificam para as continentais do ano seguinte. Cada continental tem quatro classificados nacionais e quatro convidados fictícios. Etapas sem seu clube são resolvidas automaticamente. Quando participa, prepare a escalação normalmente e considere poupar titulares.
 
 Em **Categorias de Base**, avaliar custa R$ 5 mil e revela uma faixa estimada de potencial e um parecer sobre espaço no elenco. Promover custa dois salários em luvas, com contrato de três anos. É possível promover sem avaliar, assumindo a incerteza. A diretoria faz a primeira avaliação após oito rodadas no cargo e depois a cada quatro. Confiança em 15% ou menos encerra o vínculo; continue pela tela **Diretoria**, escolhendo um novo emprego.
@@ -62,7 +62,7 @@ Em **Categorias de Base**, avaliar custa R$ 5 mil e revela uma faixa estimada de
 
 Os novos sistemas são acrescentados aos saves anteriores sem recriar resultados. Partidas antigas em andamento mantêm o motor anterior até o apito final; a próxima partida já usa as novas regras. Saves atuais registram a versão do motor utilizada na partida.
 
-O progresso dos saves fica no armazenamento local do navegador. O catálogo importado, imagens licenciadas, cache, registros e cópias iniciais das carreiras ficam no SQLite local, em `.data/footbr.sqlite`. Alterações durante o jogo não são gravadas no catálogo. O menu e o painel de saves permitem escolher slots e exportar cópias. Se o navegador bloquear o armazenamento ou atingir a cota, o jogo informa a falha e mantém a exportação disponível. Limpar os dados do navegador remove os saves locais; o banco não substitui um backup do progresso.
+O progresso dos saves fica no armazenamento local do navegador. O catálogo importado, imagens licenciadas, cache, registros e cópias iniciais das carreiras ficam no SQLite local, em `.data/footbr.sqlite`. Alterações durante o jogo não são gravadas no catálogo. Use **Continuar jogo** para retomar uma carreira. Durante a carreira, o painel **Salvar e carregar** permite escolher slots e exportar cópias. Se o navegador bloquear o armazenamento ou atingir a cota, o jogo informa a falha e mantém a exportação disponível. Limpar os dados do navegador remove os saves locais; o banco não substitui um backup do progresso.
 
 Saves de duas divisões conservam seu formato ao carregar e avançar de temporada. A migração mantém dinheiro, elencos, resultados e partidas em andamento. Em saves antigos de temporadas já iniciadas, a copa começa na temporada seguinte. Estatísticas individuais antigas que nunca foram registradas não são inventadas; os novos registros começam com os dados disponíveis.
 

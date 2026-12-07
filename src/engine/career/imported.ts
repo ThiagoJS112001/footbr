@@ -1,5 +1,6 @@
 import type { CatalogSnapshot, CatalogClub, SimulationConfig } from '../../data/catalog';
 import { validateSimulation } from '../../data/catalog';
+import { ageOnDate } from '../../data/editionCatalog';
 import type { PlayerPosition, Team } from '../models';
 import { generatePlayer, calculateOverall } from '../generators/player';
 import { createRng, randomInt } from '../generators/random';
@@ -17,28 +18,34 @@ function mappedPosition(raw: string | null, counts: Map<string, number>): Player
   return options[i % options.length];
 }
 function hash(text: string, seed: number) { let value = seed; for (const char of text) value = Math.imul(value ^ char.charCodeAt(0), 16777619) >>> 0; return value; }
-export function importedTeam(club: CatalogClub, base: Team, snapshot: Pick<CatalogSnapshot, 'id' | 'assignments'>, seed: number, config: SimulationConfig, year: number): Team {
+export function importedTeam(club: CatalogClub, base: Team, snapshot: Pick<CatalogSnapshot, 'id' | 'assignments'>, seed: number, config: SimulationConfig, year: number, referenceDate?: string): Team {
   const id = `import-${snapshot.id}-${club.id}`;
   const rng = createRng(hash(club.id, seed));
   const counts = new Map<string, number>();
-  const squad = club.players.filter((p) => !snapshot.assignments[p.id] || snapshot.assignments[p.id] === club.id).map((facts) => {
+  const squad = club.players.filter((p) => !Object.hasOwn(snapshot.assignments, p.id) || snapshot.assignments[p.id] === club.id).map((facts) => {
     const primaryPosition = mappedPosition(facts.position, counts);
-    const generated = generatePlayer(rng, primaryPosition, randomInt(rng, config.minOverall, config.maxOverall));
-    const target = Math.max(config.minOverall, Math.min(config.maxOverall, generated.overall));
-    const attributes = Object.fromEntries(Object.entries(generated.attributes).map(([key, value]) => [key, Math.max(1, Math.min(99, value + target - generated.overall))])) as unknown as typeof generated.attributes;
+    const initial = referenceDate ? facts.initial : undefined;
+    const frozen = initial?.attributes;
+    const targetOverall = initial?.targetOverall ?? (referenceDate ? club.targetOverall : undefined);
+    const generated = generatePlayer(rng, primaryPosition, frozen ? calculateOverall(frozen, primaryPosition) : targetOverall ?? randomInt(rng, config.minOverall, config.maxOverall));
+    const target = targetOverall ?? Math.max(config.minOverall, Math.min(config.maxOverall, generated.overall));
+    const attributes = frozen ? { ...frozen } : Object.fromEntries(Object.entries(generated.attributes)
+      .map(([key, value]) => [key, Math.max(1, Math.min(99, value + target - generated.overall))])) as unknown as typeof generated.attributes;
     const birth = facts.birthDate ? new Date(`${facts.birthDate}T00:00:00Z`) : null;
-    const derivedAge = birth && Number.isFinite(birth.getTime()) ? year - birth.getUTCFullYear() - (birth.getUTCMonth() > 0 || birth.getUTCDate() > 12 ? 1 : 0) : null;
+    const derivedAge = birth && Number.isFinite(birth.getTime()) ? referenceDate
+      ? ageOnDate(facts.birthDate!, referenceDate)
+      : year - birth.getUTCFullYear() - (birth.getUTCMonth() > 0 || birth.getUTCDate() > 12 ? 1 : 0) : null;
     const factAge = derivedAge ?? (club.rosterKind !== 'season-participants' ? facts.age : null);
     const age = factAge !== null && factAge >= 16 && factAge <= 60 ? factAge : config.unknownAge;
-    const { id: catalogId, ...identity } = facts;
-    const player = { ...generated, id: `${id}-${catalogId}`, currentTeamId: id, name: facts.name, age, nationality: facts.nationality ?? 'Não informada', attributes,
+    const { id: catalogId, initial: _initial, ...identity } = facts;
+    const player = { ...generated, id: referenceDate ? `import-${snapshot.id}-player-${catalogId}` : `${id}-${catalogId}`, currentTeamId: id, name: facts.name, age, nationality: facts.nationality ?? 'Não informada', attributes,
       overall: calculateOverall(attributes, primaryPosition), fitness: config.fitness, morale: config.morale,
       identity: { catalogId, provider: club.provider, facts: structuredClone(identity), observedAt: club.updatedAt, simulatedFields: ['attributes', 'overall', 'potential', 'fitness', 'morale', 'contract', 'marketValue', 'primaryPosition', 'secondaryPosition', ...(factAge === null || factAge < 16 || factAge > 60 || derivedAge !== null ? ['age'] : [])] } };
     player.marketValue = playerValue(player);
-    return { ...player, potential: Math.min(99, player.overall + config.potentialBonus) };
+    return { ...player, potential: Math.max(player.overall, initial?.potential ?? Math.min(99, player.overall + config.potentialBonus)) };
   });
   if (squad.length < 18 || squad.length > 60) throw new Error(`${club.name}: são necessários de 18 a 60 jogadores únicos para iniciar uma carreira. Complete a importação ou revise os vínculos históricos.`);
-  const { id: catalogId, players: _players, provider, rosterKind: _kind, updatedAt, ...facts } = club;
+  const { id: catalogId, players: _players, provider, rosterKind: _kind, updatedAt, targetOverall: _target, ...facts } = club;
   const team: Team = { ...base, id, name: club.name, city: club.city ?? 'Cidade não informada', squad,
     stadium: { ...base.stadium, capacity: club.capacity && club.capacity > 0 ? club.capacity : base.stadium.capacity },
     identity: { catalogId, provider, facts: structuredClone(facts), observedAt: updatedAt, simulatedFields: ['budget', 'payroll', 'reputation', 'ticketPrice', 'defaultTactic', ...(!club.capacity ? ['capacity'] : [])] } };
