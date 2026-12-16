@@ -145,17 +145,6 @@
 .boardPanels { display: grid; gap: 16px; }
 .statementScroll { height: 360px; overflow: auto; }
 .statementScroll th { position: sticky; top: 0; }
-.coachMetrics.coachMetrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.coachMetrics progress { max-width: 100%; }
-@media (max-width: 1200px) {
-  .coachMetrics.coachMetrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .coachMetrics > * { grid-column: span 2; }
-  .coachMetrics > :nth-child(n + 4) { grid-column: span 3; }
-}
-@media (max-width: 540px) {
-  .coachMetrics > * { grid-column: span 3; }
-  .coachMetrics > :last-child { grid-column: 1 / -1; }
-}
 .boardOverview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .careerCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; padding: 14px; }
 .careerCard { display: grid; align-content: start; gap: 9px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-deep); }

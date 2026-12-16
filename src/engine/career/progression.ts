@@ -11,7 +11,7 @@ import { processAiMarket } from './market';
 import { arrangeDivisions, completedRounds, ownTeam, worldLeagues } from './world';
 import { matchInsights } from './insights';
 import { recordMatchStories, rivalryBetween } from './stories';
-import { coachOf, coachSuspended, cupTitlesEarned, progressCoach, recordCoachMatch, setCoach } from './coach';
+import { coachOf, coachSalaryExpense, coachSuspended, cupTitlesEarned, progressCoach, recordCoachMatch, setCoach } from './coach';
 import { processAiYouth } from './youthMarket';
 import { sponsorWeekly } from './sponsors';
 import { captureAwardsContext, completeSeasonAwards, noteManagedCoach } from './awards';
@@ -160,8 +160,13 @@ export function financeForecast(career: Career) {
   const team = ownTeam(career);
   const entries = career.finances.filter((e) => e.season === career.season && (!e.teamId || e.teamId === team.id));
   const paidWeeks = entries.filter((e) => e.description === 'Patrocínio semanal').length;
-  const operating = entries.filter((e) => /Bilheteria líquida|Patrocínio semanal|Salários|Manutenção|Juros/.test(e.description)).reduce((s, e) => s + e.amount, 0);
-  const weekly = paidWeeks ? operating / paidWeeks : sponsorWeekly(career, team) + team.stadium.capacity * .7 * team.stadium.ticketPrice * .2 / 2 - team.payroll / 4 - team.stadium.capacity * 1.8;
-  return { weekly: Math.round(weekly), fourWeeks: Math.round(team.budget + weekly * 4), salaryReserve: team.payroll * 2, spendingRoom: Math.max(0, team.budget - team.payroll * 2),
-    note: paidWeeks ? 'Estimativa pela média operacional das semanas sob seu comando, sem compras, vendas e prêmios.' : 'Estimativa inicial de operação; público e desempenho podem alterar a receita.' };
+  const operating = entries.filter((e) => e.description !== coachSalaryExpense && /Bilheteria líquida|Patrocínio semanal|Salários|Manutenção|Juros/.test(e.description))
+    .reduce((s, e) => s + e.amount, 0);
+  const coachWeekly = career.systems.board.status === 'active' ? coachOf(career).salary : 0;
+  const weekly = (paidWeeks ? operating / paidWeeks : sponsorWeekly(career, team) + team.stadium.capacity * .7 * team.stadium.ticketPrice * .2 / 2
+    - team.payroll / 4 - team.stadium.capacity * 1.8) - coachWeekly;
+  const salaryReserve = team.payroll * 2 + coachWeekly * 8;
+  return { weekly: Math.round(weekly), fourWeeks: Math.round(team.budget + weekly * 4), coachWeekly, salaryReserve,
+    spendingRoom: Math.max(0, team.budget - salaryReserve),
+    note: paidWeeks ? 'Estimativa pela média das rodadas, com o salário semanal vigente da comissão técnica.' : 'Estimativa inicial com o salário semanal da comissão técnica. Público e desempenho podem alterar a receita.' };
 }

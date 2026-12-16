@@ -24,6 +24,7 @@ import { renewConfiguredLeagues } from './international';
 
 export interface FinanceEntry {
   teamId?: string;
+  coachPaymentId?: string;
   season: number;
   round: number;
   description: string;
@@ -99,11 +100,14 @@ export function createCareer(seed: number, expanded = false): Career {
 
 const changeTeams = replaceTeams;
 
-export function addFinance(career: Career, teamId: string, round: number, description: string, amount: number, recordForAllClubs = false): Career {
+export function addFinance(career: Career, teamId: string, round: number, description: string, amount: number,
+  recordForAllClubs = false, coachPaymentId?: string): Career {
   const team = worldTeams(career).find((t) => t.id === teamId)!;
   const balance = team.budget + amount;
   const next = changeTeams(career, [{ ...team, budget: balance }]);
-  if (recordForAllClubs || teamId === career.selectedTeamId) next.finances = [...career.finances, { teamId, season: career.season, round, description, amount, balance }];
+  if (recordForAllClubs || coachPaymentId || teamId === career.selectedTeamId) {
+    next.finances = [...career.finances, { teamId, season: career.season, round, description, amount, balance, ...(coachPaymentId ? { coachPaymentId } : {}) }];
+  }
   return next;
 }
 

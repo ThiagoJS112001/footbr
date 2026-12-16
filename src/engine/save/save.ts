@@ -16,7 +16,7 @@ import { awardConfig, sponsorAwardKinds } from '../career/awardTypes';
 import type { AwardCampaign, AwardSelection } from '../career/awardTypes';
 import { competitionSchedule, configuredRules } from '../career/international';
 import { countries, defaultStartDate, leagueCatalog, leagueDefinition, seasonDays } from '../career/leagueCatalog';
-import { careerWeek } from '../career/coach';
+import { careerWeek, coachBetId, coachBetPayout, coachBetSeason, coachOf, coachSalaryExpense } from '../career/coach';
 
 export type MatchCommand = { minute: number } & (
   { type: 'style'; style: PlayingStyle }
@@ -105,7 +105,7 @@ const career = shape({ league, otherLeague: league, extraLeague: optional(league
   additionalLeagues: optional(list(league, leagueCatalog.length - 3)),
   settings: optional(shape({ activeLeagueIds: list(oneOf(...leagueCatalog.map((item) => item.id)), leagueCatalog.length), startDate: oneOf(defaultStartDate), databaseVersion: oneOf(1, editionDatabaseVersion), day: range(0, seasonDays - 1) })),
   source: optional(careerSource),
-  finances: list(shape({ teamId: optional(text), season: integer, round: integer, description: text, amount: number, balance: number }), 300000),
+  finances: list(shape({ teamId: optional(text), coachPaymentId: optional(text), season: integer, round: integer, description: text, amount: number, balance: number }), 300000),
   history: list(shape({ teamId: optional(text), teamName: optional(text), cupChampion: optional(text), season: integer, division: oneOf(1, 2, 3), position: integer, points: integer, champion: text, topScorer: text, promoted: list(text, 4), relegated: list(text, 4) }), 1000),
   freeAgents: list(player, 1000), news: list(text, 20) });
 const competition = oneOf('league', 'cup', 'state', 'continental', 'continental-secondary');
@@ -149,11 +149,14 @@ const systemsCheck = shape({
     salary: range(0, 1e10), suspendedUntil: range(0, 40000), lastWeek: range(0, 40000),
     stints: list(shape({ teamId: text, season: range(1, 1000), started: range(0, 38), ended: optional(range(0, 38)),
       games: range(0, 60), wins: range(0, 60), draws: range(0, 60), losses: range(0, 60), titles: list(text, 8),
-      movement: optional(oneOf('promotion', 'relegation')), exit: optional(oneOf('performance', 'discipline', 'transfer')) }), 40000),
+       movement: optional(oneOf('promotion', 'relegation')), exit: optional(oneOf('performance', 'discipline', 'transfer')),
+       division: optional(oneOf(1, 2, 3)), endedWeek: optional(range(0, 52000)), contract: optional(shape({ weeklySalary: range(0, 1e10) })) }), 40000),
     incidents: list(shape({ week: range(0, 40000), kind: oneOf('report', 'suspicion', 'investigation', 'sanction'), text }), 300000),
-    bets: list(shape({ id: text, matchId: text, label: text, selection: oneOf('home', 'draw', 'away'), odds: bounded(1, 20),
+    bets: list(shape({ id: text, matchId: text, label: text, competition: optional(text), selection: oneOf('home', 'draw', 'away'), odds: bounded(1, 20),
       stake: range(100, 5000), week: range(0, 40000), evidence: range(0, 100), status: oneOf('pending', 'won', 'lost'), discovered: bool }), 120000),
-    approaches: list(shape({ matchId: text, response: oneOf('declined', 'reported') }), 120000) })),
+    approaches: list(shape({ matchId: text, response: oneOf('declined', 'reported') }), 120000),
+    finances: optional(list(shape({ id: text, kind: oneOf('opening', 'salary', 'bet-stake', 'bet-payout'), description: text,
+      season: range(1, 1000), week: range(0, 52000), teamId: optional(text), amount: integer, balance: range(0, 1e12) }), 300000)) })),
   renewals: optional(list((v) => object(v) && text(v.teamId) && text(v.playerId)
     && (v.status === 'blocked' && range(2, 40)(v.availableAfterRound) || v.status === 'counter'
       && range(1, 2)(v.attempts) && shape({ years: range(1, 4), salary: range(100, 1e10), bonus: range(0, 1e12) })(v.demand)), 2400)),
@@ -256,7 +259,7 @@ export function decodeSave(raw: string): SaveData {
     || !!c.settings && c.league.schedule[completed(c.league)].day !== c.settings.day) || data.progress.commands.some((cmd, i, commands) => cmd.minute > data.progress!.minute || i > 0 && cmd.minute < commands[i - 1].minute))) throw new Error('Partida em andamento inválida.');
   if (parsed.version === 1) {
     c.systems = createSystems(c);
-    c.finances = c.finances.map((entry) => ({ ...entry, teamId: entry.teamId ?? c.selectedTeamId! }));
+    c.finances = c.finances.map(({ coachPaymentId: _coachPaymentId, ...entry }) => ({ ...entry, teamId: entry.teamId ?? c.selectedTeamId! }));
     if (data.progress) {
       const lineups: Record<string, Lineup> = {};
       for (const team of c.league.teams) {
@@ -277,6 +280,8 @@ export function decodeSave(raw: string): SaveData {
   } else if (!systemsCheck(c.systems)) throw new Error('Sistemas de carreira inválidos no save.');
   c.systems = { ...c.systems, savedLineups: c.systems.savedLineups ?? [], watchlist: c.systems.watchlist ?? [], loans: c.systems.loans ?? [], milestones: c.systems.milestones ?? [], rivalries: c.systems.rivalries ?? initialRivalries(allTeams) };
   validateSystems(c, ids, players.map((p) => p.id));
+  validateCoachFinances(c);
+  if (c.systems.coach && !c.systems.coach.finances) c.systems.coach = coachOf(c);
   const lastCup = data.lastCompetition && data.lastCompetition !== 'league' ? managedCup(c, data.lastCompetition) : c.systems.cup;
   if (data.lastCupRound && !lastCup?.rounds.some((r) => r.round === data.lastCupRound && r.matches.every((m) => m.status === 'finished'))) throw new Error('Última partida de copa inválida.');
   if (data.lastCompetition && data.lastCompetition !== 'league' && !data.lastCupRound) throw new Error('Resultado de copa ausente.');
@@ -301,6 +306,39 @@ export function decodeSave(raw: string): SaveData {
     return { ...preset, lineup: { ...preset.lineup, substituteIds: selectReserves(team.squad.filter((p) => preset.lineup.substituteIds.includes(p.id))) } };
   });
   return data;
+}
+
+function validateCoachFinances(career: Career): void {
+  const coach = career.systems.coach;
+  const entries = coach?.finances ?? [];
+  const debits = career.finances.filter((entry) => entry.coachPaymentId !== undefined);
+  const payments = new Map(debits.map((entry) => [entry.coachPaymentId, entry]));
+  const bets = new Map(coach?.bets.map((bet) => [bet.id, bet]));
+  const ids = new Set<string>();
+  const week = careerWeek(career);
+  let balance = 0;
+  const fail = () => { throw new Error('Extrato do treinador inconsistente.'); };
+  if (payments.size !== debits.length || coach?.finances && !entries.length) fail();
+  for (const [index, entry] of entries.entries()) {
+    balance += entry.amount;
+    if (ids.has(entry.id) || entry.balance !== balance || entry.season > career.season || entry.week > week
+      || (entry.kind === 'opening') !== (index === 0)) fail();
+    ids.add(entry.id);
+    if (entry.kind === 'salary') {
+      const debit = payments.get(entry.id);
+      if (entry.id !== `salary:${entry.week}` || entry.amount <= 0 || !entry.teamId || debit?.teamId !== entry.teamId
+        || debit.season !== entry.season || debit.amount !== -entry.amount || debit.description !== coachSalaryExpense) fail();
+      payments.delete(entry.id);
+    }
+    if (entry.kind === 'bet-stake' || entry.kind === 'bet-payout') {
+      const stake = entry.kind === 'bet-stake';
+      const bet = bets.get(entry.id.slice(stake ? 'stake:'.length : 'payout:'.length));
+      if (!bet || entry.id !== `${stake ? 'stake' : 'payout'}:${bet.id}` || entry.season !== coachBetSeason(bet)
+        || (stake ? entry.amount !== -bet.stake || entry.week !== bet.week
+          : bet.status !== 'won' || entry.amount !== coachBetPayout(bet) || entry.week < bet.week)) fail();
+    }
+  }
+  if (payments.size || entries.length && balance !== coach?.cash) fail();
 }
 
 function validateSystems(c: Career, ids: string[], playerIds: string[]): void {
@@ -358,7 +396,11 @@ function validateSystems(c: Career, ids: string[], playerIds: string[]): void {
   if (!unique(reports.map((item) => JSON.stringify([item.teamId, item.playerId]))) || reports.some((item) => !club(item.teamId))) throw new Error('Observações da base inconsistentes.');
   if (s.coach && (!s.coach.name.trim() || s.coach.name.length > 60 || s.coach.lastWeek > careerWeek(c)
     || s.coach.stints.some((entry) => !club(entry.teamId) || entry.season > c.season || entry.ended !== undefined && entry.ended < entry.started
-      || entry.games !== entry.wins + entry.draws + entry.losses) || !unique(s.coach.bets.map((bet) => bet.id)))) throw new Error('Histórico do treinador inconsistente.');
+      || entry.games !== entry.wins + entry.draws + entry.losses) || !unique(s.coach.bets.map((bet) => bet.id))
+    || s.coach.bets.some((bet) => {
+      const season = coachBetSeason(bet);
+      return !Number.isInteger(season) || season < 1 || season > c.season || bet.id !== coachBetId(season, bet.matchId);
+    }))) throw new Error('Histórico do treinador inconsistente.');
   const national = s.cup;
   const domestic = c.settings ? worldLeagues(c).filter((league) => league.teams[0].countryId === 'BR').flatMap((league) => league.teams.map((team) => team.id)) : ids;
   const small = !!c.settings && domestic.length === 20;

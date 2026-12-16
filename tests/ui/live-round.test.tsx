@@ -11,6 +11,13 @@ import { decodeSave } from '../../src/engine/save/save';
 import { App } from '../../src/ui/App';
 import { careerOf, initialGameData, useGameStore } from '../../src/ui/store/gameStore';
 
+if (!HTMLDialogElement.prototype.showModal) {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', ''); } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open'); } },
+  });
+}
+
 const game = useGameStore.getState;
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const board = (final = false) => within(screen.getByRole('list', { name: final ? 'Resultados da rodada' : 'Confrontos da rodada' }));
@@ -101,6 +108,14 @@ it('acompanha dez jogos, pausa no intervalo, aplica duas trocas aos 60 e recarre
   click('Simular até o fim');
   expect(screen.getByRole('heading', { name: 'Fim da Rodada' })).toBeVisible();
   expect(board(true).getAllByRole('button')).toHaveLength(10);
+  expect(screen.queryByRole('heading', { name: /Classificação após a rodada|Artilheiros da rodada|Resumo ·/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('table', { name: 'Classificação completa' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Próxima rodada' })).toBeEnabled();
+  click('Ver classificação');
+  const standings = within(screen.getByRole('dialog', { name: 'Classificação' }));
+  expect(standings.getByRole('table', { name: 'Classificação completa' })).toHaveTextContent('VOCÊ');
+  fireEvent.click(standings.getByRole('button', { name: 'Fechar classificação' }));
+  expect(screen.queryByRole('dialog', { name: 'Classificação' })).not.toBeInTheDocument();
   expect(game().league!.standings.every((row) => row.played === 1)).toBe(true);
   const results = game().league;
   act(() => game().finishMatchNow());

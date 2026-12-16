@@ -244,7 +244,8 @@ describe('mundo ativo, copa e carreira', () => {
       { type: 'goal' as const, minute: 30, teamId: game.homeTeamId, playerId: 'scorer', assistPlayerId: null },
     ] };
     expect(matchInsights(sameMinute, game.homeTeamId).some((s) => s.includes('1 gol(s) a favor'))).toBe(true);
-    expect(financeForecast(c).salaryReserve).toBe(ownTeam(c).payroll * 2);
+    const forecast = financeForecast(c);
+    expect(forecast.salaryReserve).toBe(ownTeam(c).payroll * 2 + forecast.coachWeekly * 8);
   });
 
   it('calcula o relatório com mandos alternados, ignora W.O. e usa só as estatísticas registradas', () => {

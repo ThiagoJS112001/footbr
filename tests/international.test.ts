@@ -90,7 +90,8 @@ describe('carreiras com ligas internacionais', () => {
     const bought = buyPlayer(funded, player.id, price, salary, 3, 1);
     expect(worldTeams(bought).flatMap((team) => team.squad).filter((candidate) => candidate.id === player.id)).toHaveLength(1);
     expect(ownTeam(bought).budget).toBe(30_000_000 - price);
-    const experienced = setCoach(advanceCalendar(bought, 195, true), { ...coachOf(bought), reputation: 90, integrity: 85 });
+    const advanced = advanceCalendar(bought, 195, true);
+    const experienced = setCoach(advanced, { ...coachOf(advanced), reputation: 90, integrity: 85 });
     const overseas = availableJobs(experienced).find((team) => team.countryId === 'POR')!;
     expect(overseas).toBeDefined();
     const sanctioned = setCoach(experienced, { ...coachOf(experienced), suspendedUntil: careerWeek(experienced) + 2 });

@@ -98,8 +98,9 @@ describe('decisões rápidas de carreira na interface', () => {
     expect(screen.getByRole('table', { name: 'Jovens de outros clubes' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Minha Carreira' }));
     expect(screen.getByRole('heading', { name: 'Minha Carreira' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Patrimônio e apostas' }));
+    await user.click(screen.getByRole('tab', { name: 'Vida do Treinador' }));
     expect(screen.getByRole('heading', { name: 'Patrimônio pessoal' })).toBeInTheDocument();
+    await user.click(screen.getByText('Apostas fictícias', { selector: 'h2' }));
     await user.click(screen.getByRole('button', { name: 'Denunciar abordagem' }));
     expect(useGameStore.getState().systems.coach?.incidents.at(-1)?.kind).toBe('report');
   });
@@ -228,7 +229,7 @@ describe('decisões rápidas de carreira na interface', () => {
     expect(screen.getByRole('combobox', { name: 'Filtrar por posição' })).toHaveValue('CB');
   });
 
-  it('prepara a copa pelo mesmo botão e exibe resumo sem avançar outra rodada da liga', async () => {
+  it('prepara a copa pelo mesmo botão e exibe resultados sem avançar outra rodada da liga', async () => {
     start(true);
     await advancePreparedRounds(4);
     expect(useGameStore.getState().currentRound).toBe(5);
@@ -242,7 +243,7 @@ describe('decisões rápidas de carreira na interface', () => {
     await user.click(screen.getByRole('button', { name: 'Simular até o fim' }));
     expect(useGameStore.getState().error).toBeNull();
     expect(useGameStore.getState().currentRound).toBe(5);
-    expect(screen.getByText('Entender a partida e os desfalques')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Resultados da rodada' })).toBeInTheDocument();
     expect(useGameStore.getState().systems.lastSummary?.competition).toBe('cup');
   });
 

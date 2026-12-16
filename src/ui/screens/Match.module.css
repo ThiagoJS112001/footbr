@@ -10,6 +10,8 @@
 .roundClock strong { font-size: 1.65rem; font-variant-numeric: tabular-nums; }
 .roundClock span, .roundClock small { color: var(--muted); font-size: .8rem; }
 .roundClock small { padding-inline-start: 10px; border-inline-start: 1px solid var(--line); }
+.standingsButton.standingsButton { min-height: 36px; padding: 7px 12px; }
+.standingsButton svg { color: var(--accent-text); }
 
 .toolbar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; padding: 10px 12px;
@@ -102,11 +104,6 @@
 .substitution label { flex: 1 1 150px; min-width: 0; }
 .substitution select { width: 100%; }
 
-.outcomes { display: grid; gap: 3px; padding: 8px 12px; max-height: 225px; overflow: auto; }
-.outcomes li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 6px 8px; border-bottom: 1px solid var(--line-soft); font-size: .8rem; }
-.outcomes li[data-managed="true"] { background: var(--accent-soft); border-radius: var(--radius-sm); }
-.outcomes li > :nth-child(2) { flex: 1 1 120px; }
-.outcomes li > :nth-child(n+3) { color: var(--muted); }
 .nextMatch { flex: 1 1 180px; display: grid; gap: 3px; font-size: .8rem; color: var(--muted); }
 .nextMatch strong { color: var(--text); }
 
@@ -117,6 +114,8 @@
 }
 
 @media (max-width: 680px) {
+  .standingsDialog :is(th, td) { padding-inline: 5px; }
+  .standingsDialog td:nth-child(2) { min-width: 100px; white-space: normal; overflow-wrap: anywhere; }
   .technicalGrid, .feeds { grid-template-columns: minmax(0, 1fr); }
   .speed { margin-left: 0; }
   .fixtureButton { gap: 3px 5px; padding-inline: 5px; grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr); }

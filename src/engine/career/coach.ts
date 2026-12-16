@@ -2,26 +2,45 @@ import type { Match, Team } from '../models';
 import { identityHash } from '../models/personality';
 import { addFinance, type Career } from './career';
 import { allCups } from './cup';
-import type { CoachBet, CoachProfile, CoachStint } from './types';
+import type { CoachBet, CoachFinanceEntry, CoachProfile, CoachStint } from './types';
 import { completedRounds, ownTeam, worldLeagues, worldTeams } from './world';
 import { leagueDefinition, seasonDays } from './leagueCatalog';
 
 export const minimumIntegrity = 15;
+export const coachSalaryExpense = 'Salário da comissão técnica';
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
 export const careerWeek = (career: Career) => career.settings ? Math.floor(((career.season - 1) * seasonDays + career.settings.day) / 7)
   : (career.season - 1) * career.league.schedule.length + completedRounds(career);
 export const coachSuspended = (career: Career) => coachOf(career).suspendedUntil > careerWeek(career);
+export const coachBetId = (season: number, matchId: string) => `${season}:${matchId}`;
+export const coachBetSeason = (bet: CoachBet) => Number(bet.id.slice(0, bet.id.indexOf(':')));
+export const coachBetPayout = (bet: CoachBet) => Math.floor(bet.stake * bet.odds);
 export const offeredSalary = (team: Team) => Math.round((1800 + team.reputation * 48 + (3 - team.division) * 900) / 100) * 100;
-const stint = (career: Career, teamId: string, round: number): CoachStint =>
-  ({ teamId, season: career.season, started: round, games: 0, wins: 0, draws: 0, losses: 0, titles: [] });
+const stint = (career: Career, teamId: string, round: number, division?: number, weeklySalary?: number): CoachStint =>
+  ({ teamId, season: career.season, started: round, games: 0, wins: 0, draws: 0, losses: 0, titles: [],
+    ...(division === undefined ? {} : { division }), ...(weeklySalary === undefined ? {} : { contract: { weeklySalary } }) });
 
-export function coachOf(career: Career): CoachProfile {
-  if (career.systems.coach) return career.systems.coach;
+type CoachWithFinances = CoachProfile & { finances: CoachFinanceEntry[] };
+
+function withCoachFinances(career: Career, coach: CoachProfile, opening = 'Saldo anterior'): CoachWithFinances {
+  return { ...coach, finances: coach.finances ?? [{ id: 'opening', kind: 'opening', description: opening,
+    season: career.season, week: careerWeek(career), amount: coach.cash, balance: coach.cash }] };
+}
+
+function addCoachFinance(coach: CoachWithFinances, entry: Omit<CoachFinanceEntry, 'balance'>): CoachWithFinances {
+  const balance = coach.cash + entry.amount;
+  return { ...coach, cash: balance, finances: [...coach.finances, { ...entry, balance }] };
+}
+
+export function coachOf(career: Career): CoachWithFinances {
+  if (career.systems.coach) return withCoachFinances(career, career.systems.coach);
+  const active = career.selectedTeamId && career.systems.board.status === 'active';
+  const salary = active ? offeredSalary(ownTeam(career)) : 0;
   const stints = career.history.flatMap((year): CoachStint[] => {
     const teamId = year.teamId ?? career.selectedTeamId;
     if (!teamId) return [];
     const record = career.systems.clubHistory.find((row) => row.teamId === teamId && row.season === year.season);
-    return [{ ...stint({ ...career, season: year.season }, teamId, 0), ended: 38,
+    return [{ ...stint({ ...career, season: year.season }, teamId, 0, record?.division ?? year.division), ended: 38,
       titles: [...(record?.leagueTitle ? ['Liga dos Horizontes'] : []), ...(record?.cupTitle ? ['Copa dos Horizontes'] : [])],
       movement: year.promoted.includes(year.teamName ?? '') ? 'promotion' : year.relegated.includes(year.teamName ?? '') ? 'relegation' : undefined }];
   });
@@ -37,13 +56,13 @@ export function coachOf(career: Career): CoachProfile {
       ? [match.score.home - match.score.away] : match.awayTeamId === teamId ? [match.score.away - match.score.home] : []);
     const titles = allCups(career).filter((cup) => cup.championId === teamId && cup.rounds.at(-1)!.afterRound >= appointed
       && cup.rounds.at(-1)!.afterRound <= date).map((cup) => cup.name);
-    stints.push({ ...stint(career, teamId, appointed), games: results.length, wins: results.filter((score) => score > 0).length,
+    stints.push({ ...stint(career, teamId, appointed, ownTeam(career).division, active ? salary : undefined), games: results.length, wins: results.filter((score) => score > 0).length,
       draws: results.filter((score) => score === 0).length, losses: results.filter((score) => score < 0).length, titles,
       ...(resigned ? { ended: date, exit: 'performance' as const } : {}) });
   }
-  return { name: 'Treinador FootBR', reputation: 30, integrity: 85, cash: 12_000,
-    salary: career.selectedTeamId && career.systems.board.status === 'active' ? offeredSalary(ownTeam(career)) : 0,
-    suspendedUntil: 0, lastWeek: careerWeek(career), stints, incidents: [], bets: [], approaches: [] };
+  return withCoachFinances(career, { name: 'Treinador FootBR', reputation: 30, integrity: 85, cash: 12_000, salary,
+    suspendedUntil: 0, lastWeek: careerWeek(career), stints, incidents: [], bets: [], approaches: [] },
+  career.season === 1 && careerWeek(career) === 0 ? 'Saldo inicial' : 'Saldo anterior');
 }
 
 export const setCoach = (career: Career, coach: CoachProfile): Career => ({ ...career, systems: { ...career.systems, coach } });
@@ -53,12 +72,12 @@ export function nameCoach(career: Career, value: string): Career {
   return setCoach(career, { ...coachOf(career), name });
 }
 
-function updateStint(coach: CoachProfile, change: (entry: CoachStint) => CoachStint): CoachProfile {
+function updateStint(coach: CoachWithFinances, change: (entry: CoachStint) => CoachStint): CoachWithFinances {
   return { ...coach, stints: coach.stints.map((entry, index) => index === coach.stints.length - 1 && entry.ended === undefined ? change(entry) : entry) };
 }
 export function dismissCoach(career: Career, reason: 'performance' | 'discipline'): Career {
   let coach = coachOf(career);
-  coach = updateStint(coach, (entry) => ({ ...entry, ended: completedRounds(career), exit: reason }));
+  coach = updateStint(coach, (entry) => ({ ...entry, ended: completedRounds(career), endedWeek: careerWeek(career), exit: reason }));
   coach.salary = 0;
   if (reason === 'performance') coach.reputation = clamp(coach.reputation - 9);
   return setCoach({ ...career, lineup: null, systems: { ...career.systems,
@@ -69,7 +88,8 @@ export function dismissCoach(career: Career, reason: 'performance' | 'discipline
 
 export function appointCoach(before: Career, after: Career, team: Team, salary = offeredSalary(team)): Career {
   const coach = updateStint(coachOf(before), (entry) => ({ ...entry, ended: completedRounds(before), exit: 'transfer' }));
-  return setCoach(after, { ...coach, salary, stints: [...coach.stints, stint(after, team.id, completedRounds(after))] });
+  const lastWeek = before.systems.board.status === 'dismissed' ? careerWeek(before) : coach.lastWeek;
+  return setCoach(after, { ...coach, salary, lastWeek, stints: [...coach.stints, stint(after, team.id, completedRounds(after), team.division, salary)] });
 }
 
 export function negotiatedSalary(career: Career, team: Team, salary?: number): number {
@@ -106,7 +126,7 @@ export function coachSeasonEnd(career: Career, after: Career): Career {
     + career.systems.academy.promoted + Number(youthMinutes >= 900) * 2;
   const clean = !coach.bets.some((bet) => bet.week >= careerWeek(career) - career.league.schedule.length);
   return setCoach(after, { ...coach, reputation: clamp(coach.reputation + change), integrity: clamp(coach.integrity + (clean ? 4 : 0)),
-    stints: [...coach.stints, stint(after, ownTeam(after).id, 0)] });
+    stints: [...coach.stints, stint(after, ownTeam(after).id, 0, ownTeam(after).division, coach.salary)] });
 }
 
 export function jobRequirements(team: Team) {
@@ -154,8 +174,8 @@ export function coachBetFixtures(career: Career) {
   const round = career.league.schedule.find((item) => item.matches.some((match) => match.status === 'scheduled'));
   if (!round) return [];
   const teams = worldTeams(career);
-  return round.matches.filter((match) => match.status === 'scheduled' && !coach.bets.some((bet) => bet.matchId === match.id && bet.week === careerWeek(career))
-    && !coach.approaches.some((item) => item.matchId === `${career.season}:${match.id}`))
+  const answered = new Set([...coach.bets.map((bet) => bet.id), ...coach.approaches.map((item) => item.matchId)]);
+  return round.matches.filter((match) => match.status === 'scheduled' && !answered.has(coachBetId(career.season, match.id)))
     .sort((a, b) => Number(b.homeTeamId === career.selectedTeamId || b.awayTeamId === career.selectedTeamId)
       - Number(a.homeTeamId === career.selectedTeamId || a.awayTeamId === career.selectedTeamId)).slice(0, 3).map((match) => {
     const home = teams.find((team) => team.id === match.homeTeamId)!;
@@ -171,40 +191,52 @@ export function respondBet(career: Career, matchId: string, response: CoachBet['
   if (!fixture) throw new Error('Abordagem indisponível.');
   const coach = coachOf(career);
   const week = careerWeek(career);
+  const id = coachBetId(career.season, matchId);
   if (response === 'reported' || response === 'declined') return setCoach(career, { ...coach,
-    approaches: [...coach.approaches, { matchId: `${career.season}:${matchId}`, response }],
+    approaches: [...coach.approaches, { matchId: id, response }],
     incidents: response === 'reported' ? [...coach.incidents, { week, kind: 'report', text: 'Abordagem suspeita denunciada à comissão disciplinar.' }] : coach.incidents });
   if (!Number.isSafeInteger(stake) || stake < 100 || stake > Math.min(coach.cash, 5000)) throw new Error('A aposta fictícia deve ficar entre R$ 100 e R$ 5.000, dentro do seu patrimônio.');
   const affiliated = fixture.match.homeTeamId === career.selectedTeamId || fixture.match.awayTeamId === career.selectedTeamId;
-  return setCoach(career, { ...coach, cash: coach.cash - stake, bets: [...coach.bets, { id: `${career.season}:${matchId}`, matchId,
+  const paid = addCoachFinance(coach, { id: `stake:${id}`, kind: 'bet-stake', description: `Aposta fictícia · ${fixture.label}`,
+    season: career.season, week, amount: -stake });
+  return setCoach(career, { ...paid, bets: [...coach.bets, { id, matchId, competition: career.league.name,
     label: fixture.label, selection: response, odds: fixture.odds[response], stake, status: 'pending', discovered: false, week,
     evidence: (affiliated ? 75 : 40) + Math.floor(stake / 350) }] });
 }
 
 export function progressCoach(before: Career, after: Career): Career {
   const week = careerWeek(after);
+  const previous = coachOf(before);
   let coach = coachOf(after);
-  // Legacy careers need a clock from before the round to receive that week's payment.
-  if (!after.systems.coach) coach = { ...coach, lastWeek: careerWeek(before) };
-  const elapsed = Math.max(0, week - coach.lastWeek);
+  // A profile reconstructed during this step may already have the new week's date.
+  const lastWeek = before.systems.coach ? Math.max(previous.lastWeek, after.systems.coach?.lastWeek ?? 0) : previous.lastWeek;
+  if (!after.systems.coach) coach = { ...coach, finances: previous.finances };
+  const elapsed = Math.max(0, week - lastWeek);
   if (!elapsed && (!after.settings || !coach.bets.some((bet) => bet.status === 'pending'))) return after;
   const employed = before.systems.board.status === 'active';
-  const wages = employed ? coachOf(before).salary * elapsed : 0;
-  let next = wages && before.systems.coach ? addFinance(after, before.selectedTeamId!, completedRounds(after), 'Salário da comissão técnica', -wages) : after;
+  const teamId = before.selectedTeamId;
+  const wages = employed ? previous.salary * elapsed : 0;
+  const paymentId = `salary:${week}`;
+  let next = after;
+  if (teamId && wages && !coach.finances.some((entry) => entry.id === paymentId)) {
+    next = addFinance(after, teamId, completedRounds(after), coachSalaryExpense, -wages, true, paymentId);
+    coach = addCoachFinance(coach, { id: paymentId, kind: 'salary', description: 'Salário recebido',
+      season: after.season, week, teamId, amount: wages });
+  }
   const matches = worldLeagues(after).flatMap((league) => league.schedule.flatMap((round) => round.matches));
-  let cash = coach.cash + wages;
   let integrity = !employed && coach.integrity < minimumIntegrity ? Math.min(minimumIntegrity, coach.integrity + elapsed * 2) : coach.integrity;
   let suspendedUntil = coach.suspendedUntil;
   let confidence = next.systems.board.confidence;
   const incidents = [...coach.incidents];
   let dismissal = false;
   const bets = coach.bets.map((bet): CoachBet => {
-    if (bet.status !== 'pending') return bet;
+    if (bet.status !== 'pending' || coachBetSeason(bet) !== after.season) return bet;
     const match = matches.find((entry) => entry.id === bet.matchId && entry.status === 'finished');
     if (!match?.score) return bet;
     const result = match.score.home > match.score.away ? 'home' : match.score.home < match.score.away ? 'away' : 'draw';
     const won = result === bet.selection;
-    if (won) cash += Math.floor(bet.stake * bet.odds);
+    if (won) coach = addCoachFinance(coach, { id: `payout:${bet.id}`, kind: 'bet-payout', description: `Prêmio de aposta fictícia · ${bet.label}`,
+      season: after.season, week, amount: coachBetPayout(bet) });
     return { ...bet, status: won ? 'won' : 'lost' };
   }).map((bet): CoachBet => {
     if (bet.discovered || bet.status === 'pending' || week <= bet.week) return bet;
@@ -226,7 +258,7 @@ export function progressCoach(before: Career, after: Career): Career {
     incidents.push({ week, kind: 'sanction', text: `Suspensão até a semana ${suspendedUntil}. Integridade após a punição: ${integrity}/100.` });
     return { ...bet, discovered: true };
   });
-  coach = { ...coach, cash, integrity, suspendedUntil, lastWeek: week, bets, incidents };
+  coach = { ...coach, integrity, suspendedUntil, lastWeek: week, bets, incidents };
   next = setCoach({ ...next, systems: { ...next.systems, board: { ...next.systems.board, confidence } } }, coach);
   if (dismissal && next.systems.board.status === 'active') return dismissCoach({ ...next,
     news: ['A diretoria encerrou seu vínculo após uma infração disciplinar comprovada.', ...next.news].slice(0, 20),

@@ -30,16 +30,25 @@ export interface CoachStint {
   teamId: string; season: number; started: number; ended?: number;
   games: number; wins: number; draws: number; losses: number; titles: string[]; movement?: 'promotion' | 'relegation';
   exit?: 'performance' | 'discipline' | 'transfer';
+  endedWeek?: number;
+  division?: number;
+  contract?: { weeklySalary: number };
 }
 export interface CoachBet {
   id: string; matchId: string; label: string; selection: 'home' | 'draw' | 'away'; odds: number; stake: number;
   week: number; evidence: number; status: 'pending' | 'won' | 'lost'; discovered: boolean;
+  competition?: string;
+}
+export interface CoachFinanceEntry {
+  id: string; kind: 'opening' | 'salary' | 'bet-stake' | 'bet-payout'; description: string;
+  season: number; week: number; teamId?: string; amount: number; balance: number;
 }
 export interface CoachProfile {
   name: string; reputation: number; integrity: number; cash: number; salary: number; suspendedUntil: number; lastWeek: number;
   stints: CoachStint[];
   incidents: { week: number; kind: 'report' | 'suspicion' | 'investigation' | 'sanction'; text: string }[];
   bets: CoachBet[]; approaches: { matchId: string; response: 'declined' | 'reported' }[];
+  finances?: CoachFinanceEntry[];
 }
 export interface BoardReview { round: number; confidence: number; note: string }
 export interface Board {

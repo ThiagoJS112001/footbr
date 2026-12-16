@@ -123,11 +123,13 @@ it('negocia com clube estrangeiro, muda de país e preserva o catálogo e a orig
   const fresh = createInternationalCareer(44, ['BR-A', 'POR-1'], catalog);
   expect(worldTeams(fresh).find(({ id }) => id === seller.id)?.squad.some(({ id }) => id === player.id)).toBe(true);
   expect(catalog.leagues.find(({ leagueId }) => leagueId === 'ARG-1')!.clubs[0].players.map(({ id }) => id)).toEqual(original);
-  const experienced = setCoach(advanceCalendar(bought, 195, true), { ...coachOf(bought), reputation: 90, integrity: 85 });
+  const advanced = advanceCalendar(bought, 195, true);
+  const experienced = setCoach(advanced, { ...coachOf(advanced), reputation: 90, integrity: 85 });
   const offer = availableJobs(experienced).find((team) => team.countryId === 'POR');
   expect(offer).toBeDefined();
   const moved = reload(takeJob(experienced, offer!.id));
   expect(ownTeam(moved).countryId).toBe('POR');
+  expect(coachOf(moved).finances).toEqual(coachOf(experienced).finances);
   expect(moved.source?.edition).toEqual(catalog.edition);
   expect(moved.systems.transfers.some(({ playerId }) => playerId === player.id)).toBe(true);
 });

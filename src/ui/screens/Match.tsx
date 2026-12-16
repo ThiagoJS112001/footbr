@@ -1,20 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { League, MatchEvent, MatchStatistics, Team } from '../../engine/models';
 import { managedRoundMatch } from '../../engine/league/season';
-import { calculateStandings } from '../../engine/league/standings';
 import { liveMatchStatistics } from '../../engine/simulation/simulateMatch';
-import { seasonSeed } from '../../engine/career/career';
 import { competitionTeams, cupDay, managedCup } from '../../engine/career/cup';
 import { liveRoundScores, notableRoundEvent, recordedRoundScores, simultaneousCompetitions, type RoundScore } from '../../engine/career/liveRound';
 import { nextManagedMatch, seasonComplete } from '../../engine/career/progression';
 import { careerOf, useGameStore } from '../store/gameStore';
-import { RoundReview } from '../components/RoundReview';
 import { PageHeader } from '../components/PageHeader';
 import { ClubBadge } from '../components/ClubBadge';
 import { Panel } from '../components/Panel';
 import { Icon } from '../components/Icon';
+import { StandingsTable } from '../components/StandingsTable';
 import { MatchTechnical } from './MatchTechnical';
 import styles from '../App.module.css';
+import views from './ClubViews.module.css';
 import css from './Match.module.css';
 
 const speeds = [1, 2, 4, 8];
@@ -139,6 +138,7 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [onlyHighlights, setOnlyHighlights] = useState(false);
+  const [showStandings, setShowStandings] = useState(false);
   const running = !!live && !paused;
   useEffect(() => {
     if (!running) return;
@@ -191,16 +191,15 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
     : own?.status === 'finished' ? 'Seu jogo encerrado' : minute < 45 ? '1º tempo' : '2º tempo';
   const complete = !live && seasonComplete(career);
   const next = !live && !complete ? nextManagedMatch(career) : undefined;
-  const positionChanges = !live && competition === 'league' && leagueStage
-    ? standingsChanges(league, leagueStage.round, seasonSeed(career)) : [];
-
   return <div className={css.screen}>
     <PageHeader eyebrow={competitionName} title={live ? 'Rodada ao Vivo' : 'Fim da Rodada'} description={phase}>
-      {live && <div className={css.roundClock} aria-label="Relógio da rodada">
+      {live ? <div className={css.roundClock} aria-label="Relógio da rodada">
         <Icon name="clock" size={21} /><strong>{timed ? kickoffTime(live.clock) : `${minute}′`}</strong><span>{phaseLabel}</span>
         {timed && <small>{minute}′</small>}
-      </div>}
+      </div> : <button type="button" className={`${styles.secondaryButton} ${css.standingsButton}`} aria-haspopup="dialog"
+        onClick={() => setShowStandings(true)}><Icon name="standings" size={17} />Ver classificação</button>}
     </PageHeader>
+    {!live && showStandings && <RoundStandingsDialog league={league} teamId={team.id} onClose={() => setShowStandings(false)} />}
     {live && <div className={`${styles.panel} ${css.toolbar}`}>
       <button className={styles.primaryButton} onClick={togglePause} aria-keyshortcuts="Space"><Icon name={paused ? 'match' : 'clock'} size={18} />
         {interval ? 'Iniciar segundo tempo' : paused ? 'Retomar partida' : 'Pausar partida'}</button>
@@ -249,14 +248,6 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
       </div>
     </div>
     {!live && <>
-      {competition === 'league' && <Panel title="Classificação após a rodada" icon="standings">
-        {positionChanges.length ? <ul className={css.outcomes}>{positionChanges.map(({ row, difference }) => <li key={row.teamId} data-managed={row.teamId === team.id}>
-          <strong>{row.position}º</strong><span>{teamName(clubs, row.teamId)}</span>
-          <span>{row.points} pts</span><span>{difference > 0 ? `Subiu ${difference}` : `Caiu ${-difference}`}</span>
-        </li>)}</ul> : <p className={styles.tableNote}>As posições foram mantidas.</p>}
-      </Panel>}
-      <RoundScorers rows={primary} names={playerNames} clubs={clubs} />
-      <RoundReview />
       <div className={`${styles.panel} ${css.toolbar}`}>
         {next?.opponentId && <p className={css.nextMatch}><strong>Próximo compromisso</strong>{teamName(clubs, next.opponentId)} · {next.cup?.cup.name ?? league.name}</p>}
         <button className={styles.primaryButton} disabled={complete || systems.board.status === 'dismissed'} onClick={() => navigate('lineup')}>Preparar próximo jogo</button>
@@ -266,27 +257,21 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   </div>;
 }
 
-function standingsChanges(league: League, round: number, seed: number) {
-  const before = calculateStandings({ ...league, schedule: league.schedule.filter((stage) => stage.round < round) }, seed);
-  const after = calculateStandings({ ...league, schedule: league.schedule.filter((stage) => stage.round <= round) }, seed);
-  const positions = new Map(before.map((row) => [row.teamId, row.position]));
-  return after.flatMap((row) => {
-    const difference = (positions.get(row.teamId) ?? row.position) - row.position;
-    return difference ? [{ row, difference }] : [];
-  });
-}
+function RoundStandingsDialog({ league, teamId, onClose }: { league: League; teamId: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
-function RoundScorers({ rows, names, clubs }: { rows: RoundScore[]; names: ReadonlyMap<string, string>; clubs: ClubMap }) {
-  const goals = new Map<string, { id: string; name: string; teamId: string; count: number }>();
-  for (const match of rows) for (const event of match.events) if (event.type === 'goal') {
-    const scorer = goals.get(event.playerId) ?? { id: event.playerId, name: event.playerName ?? names.get(event.playerId) ?? 'Jogador transferido', teamId: event.teamId, count: 0 };
-    scorer.count++;
-    goals.set(scorer.id, scorer);
-  }
-  const best = Math.max(0, ...[...goals.values()].map(({ count }) => count));
-  return best > 0 ? <Panel title="Artilheiros da rodada" icon="target">
-    <ul className={css.outcomes}>{[...goals.values()].filter(({ count }) => count === best).map(({ id, name, teamId, count }) => <li key={id}>
-      <strong>{count} {count === 1 ? 'gol' : 'gols'}</strong><span>{name}</span><span>{teamName(clubs, teamId)}</span>
-    </li>)}</ul>
-  </Panel> : null;
+  return <dialog ref={ref} className={`${views.clubDialog} ${css.standingsDialog}`} aria-labelledby={title}
+    onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <header className={views.clubDialogHeader}>
+      <div><h2 id={title}>Classificação</h2><p>{league.name}</p></div>
+      <button type="button" className={styles.secondaryButton} aria-label="Fechar classificação" onClick={onClose}><Icon name="close" size={18} /></button>
+    </header>
+    <StandingsTable league={league} selectedTeamId={teamId} />
+  </dialog>;
 }
