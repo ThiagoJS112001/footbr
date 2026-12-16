@@ -21,7 +21,7 @@ Use os tokens existentes em novas telas. Amarelo e vermelho representam recupera
 
 ## Componentes
 
-- `Brand`: marca FootBR em vetor e assinatura “Manager de Futebol”.
+- `Brand`: escudo oficial do FootBR e assinatura “Manager de Futebol”. A interface e o favicon usam `public/footbr-logo.png`, e o Windows usa `desktop/footbr.ico`.
 - `Icon`: ícones Lucide, normalmente 21 px, traço 1,8; decorativos para leitores de tela.
 - `Panel` e `StatCard`: título, ícone, ação opcional, conteúdo e rodapé consistentes.
 - `DataTable`: alinhamento numérico, ordenação, paginação, destaque do clube e rolagem interna.
@@ -43,6 +43,12 @@ A central permite jogar com a escalação atual e dá prioridade a avisos de pre
 “Avançar” abre a preparação da próxima competição; na escalação, inicia a partida; no resultado, retorna ao painel. Fica indisponível durante jogos e ao encerrar a temporada. Após demissão, leva às propostas na diretoria. Filtros, fichas e rascunhos de negociação permanecem durante a navegação; iniciar/carregar outra carreira reinicia essas preferências de tela.
 
 O treinador aparece como “Você”, pois não há cadastro de nome. As datas representam os intervalos de sete dias do motor, com início visual em 12 de janeiro de 2026 e ano incrementado por temporada. A liga aparece na quarta-feira e a copa no sábado correspondente, entre rodadas da liga. Não há configuração de horários nem agenda de treinos.
+
+## Preparação de partida
+
+**Escalação** concentra campo, titulares, banco e não relacionados. **Tática e Instruções** reúne formação, postura, marcação, planos por clube, condição dos titulares e relatório do adversário. Os indicadores e as ações de escalar automaticamente e jogar ficam disponíveis nas duas abas. A condição média acima de 80% é adequada, de 65% a 80% pede atenção e abaixo de 65% sinaliza desgaste elevado. A lista mantém o limite de condição abaixo de 70% para identificar titulares cansados. Essas faixas são visuais.
+
+O motor já usa postura para modificar criação e exposição, e marcação para modificar defesa e cartões. O atributo de passe influencia a construção das jogadas e a narração registra pressão a partir das finalizações. Instruções adicionais precisam de efeitos próprios para justificar um controle. Ritmo poderia alterar a frequência de ações e o gasto de energia. Estilo de passe poderia equilibrar retenção e progressão da bola. Pressão independente só faria sentido se influenciasse a recuperação de posse de uma forma que a marcação atual não cobre. Antes de expor esses controles, seria preciso testar o balanceamento, definir o comportamento da IA e preservar as regras usadas na retomada das partidas gravadas.
 
 ## Imagem de estádio
 

@@ -53,6 +53,7 @@ if (require('electron-squirrel-startup') || !app.requestSingleInstanceLock()) {
       height: 900,
       minWidth: 780,
       minHeight: 560,
+      icon: join(__dirname, 'footbr.ico'),
       autoHideMenuBar: true,
       webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });

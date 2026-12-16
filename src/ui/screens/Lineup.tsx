@@ -1,12 +1,10 @@
-import { useState, type DragEvent, type HTMLAttributes } from 'react';
-import type { Player, Team, Tactic } from '../../engine/models';
-import { autoPickLineup, formationSlots, formations } from '../../engine/league';
+import { useId, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent } from 'react';
+import type { Player, Team } from '../../engine/models';
+import { autoPickLineup, formationSlots } from '../../engine/league';
 import { lineupSlotIds, maxReserves } from '../../engine/league/lineup';
-import { positionFit } from '../../engine/models/positionCompatibility';
 import { nextManagedMatch, seasonComplete } from '../../engine/career/progression';
 import { needsSeasonSponsor, seasonSponsorMessage } from '../../engine/career/sponsors';
 import { competitionTeams } from '../../engine/career/cup';
-import { presetLabels, type LineupPreset } from '../../engine/career/preparation';
 import { careerOf, useGameStore } from '../store/gameStore';
 import { ClubBadge } from '../components/ClubBadge';
 import { Level } from '../components/ClubMetrics';
@@ -15,29 +13,46 @@ import { Icon } from '../components/Icon';
 import { PageHeader } from '../components/PageHeader';
 import { Panel } from '../components/Panel';
 import { TacticalPitch } from '../components/TacticalPitch';
-import { PreparationChecklist } from '../components/PreparationChecklist';
-import { OpponentReport } from '../components/OpponentReport';
 import { PlayerStatus } from '../components/PlayerStatus';
 import { redCardFine } from '../../engine/career/discipline';
-import { currency, formationLabel, positionLabels, positionOrder } from '../utils';
+import { averageEffectiveOverall, currency, formationLabel, positionLabels, positionOrder } from '../utils';
+import { conditionTone, TacticsPreparation } from './TacticsPreparation';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
+import preparation from './Lineup.module.css';
 
 const comparePlayers = (a: Player, b: Player) =>
   positionOrder(a.primaryPosition) - positionOrder(b.primaryPosition)
   || b.overall - a.overall || a.name.localeCompare(b.name, 'pt-BR');
 
+const tabs = [
+  { id: 'lineup', label: 'Escalação', icon: 'lineup' },
+  { id: 'tactics', label: 'Tática e Instruções', icon: 'target' },
+] as const;
+type PreparationTab = typeof tabs[number]['id'];
+
 export function LineupScreen({ team }: { team: Team }) {
   const state = useGameStore();
-  const { lineup: saved, updateTactic, pickPlayer, toggleReserve, autoLineup, kickOff, league, systems } = state;
-  const [tab, setTab] = useState('Escalação');
+  const { lineup: saved, pickPlayer, toggleReserve, autoLineup, kickOff, league, systems } = state;
+  const [tab, setTab] = useState<PreparationTab>('lineup');
+  const tabGroup = useId();
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const focusTab = (next: PreparationTab) => {
+    setTab(next);
+    document.getElementById(`${tabGroup}-${next}`)?.focus();
+  };
+  const handleTabKey = (event: KeyboardEvent, current: PreparationTab) => {
+    const target = event.key === 'Home' ? 'lineup' : event.key === 'End' ? 'tactics'
+      : event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? (current === 'lineup' ? 'tactics' : 'lineup') : null;
+    if (!target) return;
+    event.preventDefault();
+    focusTab(target);
+  };
   const career = careerOf(state);
   const complete = seasonComplete(career);
   const needsSponsor = needsSeasonSponsor(career);
-  const { cup } = nextManagedMatch(career);
-  const pending = league?.schedule.find((round) => round.matches.some((match) => match.status !== 'finished'));
-  const fixture = (cup?.round.matches ?? pending?.matches)?.find((match) => match.status !== 'finished' && (match.homeTeamId === team.id || match.awayTeamId === team.id));
+  const { cup, round } = nextManagedMatch(career);
+  const fixture = round?.matches.find((match) => match.status !== 'finished' && (match.homeTeamId === team.id || match.awayTeamId === team.id));
   const clubs = competitionTeams(career);
   const home = clubs.find((club) => club.id === fixture?.homeTeamId);
   const away = clubs.find((club) => club.id === fixture?.awayTeamId);
@@ -52,9 +67,17 @@ export function LineupScreen({ team }: { team: Team }) {
   const reserves = (lineup?.substituteIds ?? []).flatMap((id) => playersById.get(id) ?? []);
   const unavailablePlayers = [...starters, ...reserves].filter((p): p is Player => !!p && !!(p.injury || p.discipline.suspendedMatches));
   const unselected = team.squad.filter((p) => !lineup?.starterIds.includes(p.id) && !lineup?.substituteIds.includes(p.id));
-  const starterCount = starters.filter(Boolean).length;
-  const average = (attribute: 'overall' | 'fitness' | 'morale') => Math.round(starters.reduce((total, p) => total + (p?.[attribute] ?? 0), 0) / (starterCount || 1));
-  const effectiveAverage = Math.round(starters.reduce((total, p, index) => total + (p ? positionFit(p, slots[index]).effective : 0), 0) / (starterCount || 1));
+  const positionedStarters = starters.flatMap((player, index) => player ? [{ player, position: slots[index] }] : []);
+  const average = (attribute: 'overall' | 'fitness' | 'morale') => positionedStarters.length
+    ? Math.round(positionedStarters.reduce((total, { player }) => total + player[attribute], 0) / positionedStarters.length) : null;
+  const fitness = average('fitness');
+  const morale = average('morale');
+  const indicators = [
+    { label: 'Força média em campo', value: averageEffectiveOverall(starters, slots), help: 'Média da força dos titulares ajustada pela compatibilidade com a posição que ocupam.' },
+    { label: 'Força média original', value: average('overall'), help: 'Média dos atributos gerais dos titulares em suas posições naturais.' },
+    { label: 'Condição média', value: fitness, help: 'Média da condição física dos titulares.', percent: true, tone: conditionTone(fitness) },
+    { label: 'Moral', value: morale, help: 'Média da moral dos titulares.', percent: true },
+  ];
 
   const dragged = playersById.get(draggedId ?? '');
   const draggedSlot = starterIds.indexOf(draggedId ?? '');
@@ -140,63 +163,54 @@ export function LineupScreen({ team }: { team: Team }) {
       {home && away && <div className={views.fixture}>
         <ClubBadge name={home.name} image={home.identity?.facts.image} /><strong>{home.name}</strong><span>×</span>
         <ClubBadge name={away.name} image={away.identity?.facts.image} /><strong>{away.name}</strong>
-        <span className={styles.pill}><Icon name="cup" size={16} />{cup ? `${cup.cup.name} · ${cup.round.name}` : `${league?.name} · Rodada ${pending?.round}`}</span>
+        <span className={styles.pill}><Icon name="cup" size={16} />{cup ? `${cup.cup.name} · ${cup.round.name}` : `${league?.name} · Rodada ${round?.round}`}</span>
       </div>}
     </PageHeader>
-    <div className={views.tabs}>{(['Escalação', 'Tática', 'Instruções'] as const).map((name, index) => <button key={name} aria-pressed={tab === name} className={tab === name ? styles.primaryButton : styles.secondaryButton} onClick={() => setTab(name)}><Icon name={(['lineup', 'target', 'news'] as const)[index]} size={17} />{name}</button>)}</div>
+    <div className={preparation.tabs} role="tablist" aria-label="Preparação da partida">
+      {tabs.map(({ id, label, icon }) => <button key={id} id={`${tabGroup}-${id}`} type="button" role="tab" aria-selected={tab === id}
+        aria-controls={`${tabGroup}-${id}-panel`} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)} onKeyDown={(event) => handleTabKey(event, id)}>
+        <Icon name={icon} size={17} />{label}
+      </button>)}
+    </div>
     {needsSponsor && <div className={styles.notice}>{seasonSponsorMessage} <button className={styles.textButton} onClick={() => state.navigate('finances')}>Comparar patrocinadores</button></div>}
     {unavailable && <p className={styles.error}>{unavailable} Contrate jogadores ou acompanhe a rodada com W.O.</p>}
     {unavailablePlayers.length > 0 && <p className={styles.error} role="alert">Revise a escalação. {unavailablePlayers.map((p) => p.name).join(', ')} {unavailablePlayers.length === 1 ? 'está indisponível' : 'estão indisponíveis'} para a partida.</p>}
-    <div className={`${styles.panel} ${views.surface} ${views.lineupSummary}`}>
-      <div className={views.lineupAverages}>
-        <span className={styles.muted}>Força média em campo<strong>{effectiveAverage}</strong></span>
-        <span className={styles.muted}>Força média original<strong>{average('overall')}</strong></span>
-        <span className={styles.muted}>Condição média<strong>{average('fitness')}%</strong></span>
-        <span className={styles.muted}>Moral<strong>{average('morale')}%</strong></span>
-      </div>
-      <div className={views.lineupActions}>
+    <div className={`${styles.panel} ${preparation.lineupSummary}`}>
+      <dl className={preparation.indicators} aria-label="Indicadores dos titulares">
+        {indicators.map(({ label, value, help, tone, percent }) => <div key={label} title={help} data-tone={tone}>
+          <dt>{label}</dt><dd>{value === null ? '—' : `${value}${percent ? '%' : ''}`}</dd>
+          {percent && value !== null && <dd><progress max={100} value={value} aria-label={label} /></dd>}
+        </div>)}
+      </dl>
+      <div className={preparation.lineupActions}>
         <button className={styles.secondaryButton} onClick={autoLineup}>Escalar automaticamente</button>
         <button className={styles.primaryButton} disabled={complete || needsSponsor || unavailablePlayers.length > 0 || !!state.live || state.isAdvancing || systems.board.status === 'dismissed'} onClick={kickOff}>
           <Icon name="match" size={17} />{complete ? 'Temporada concluída' : lineup ? 'Jogar partida' : 'Acompanhar rodada com W.O.'}
         </button>
       </div>
     </div>
-    {tab === 'Escalação' && <div className={`${views.split} ${views.lineup}`}>
-      <Panel title="Configuração tática" icon="lineup" className={`${views.surface} ${views.pitchPanel}`}>
-        <div className={views.tacticControls}>
-          <label className={styles.filterLabel}>Formação<select value={tactic.formation} onChange={(e) => updateTactic({ formation: e.target.value as Tactic['formation'] })}>{formations.map((f) => <option key={f} value={f}>{formationLabel(f)}</option>)}</select></label>
-          <label className={styles.filterLabel}>Postura<select value={tactic.style} onChange={(e) => updateTactic({ style: e.target.value as Tactic['style'] })}><option value="defensive">Defensiva</option><option value="balanced">Equilibrada</option><option value="attacking">Ofensiva</option></select></label>
-          <label className={styles.filterLabel}>Marcação<select value={tactic.markingIntensity} onChange={(e) => updateTactic({ markingIntensity: e.target.value as Tactic['markingIntensity'] })}><option value="low">Leve</option><option value="medium">Normal</option><option value="high">Intensa</option></select></label>
-          <button className={styles.secondaryButton} onClick={() => setTab('Instruções')}><Icon name="news" size={17} />Instruções da equipe</button>
-        </div>
-        <div className={views.pitch}>
-          <TacticalPitch formation={tactic.formation} players={starters} variant="lineup"
-            previewPlayer={(index) => canDropStarter(index) ? dragged : undefined} getSlotProps={(index) => ({
-            ...dragSource(starters[index]),
-            ...starterDrop(index),
-          })} />
-        </div>
-      </Panel>
-      <section className={`${styles.panel} ${views.surface} ${views.lineupTable} ${views.dense}`}>
-        <p className={views.lineupHint}>{benchFull ? 'Banco cheio. Arraste um não relacionado sobre um reserva para trocar.' : 'Arraste jogadores sobre outro jogador para trocar ou sobre o cabeçalho da lista para mover.'}</p>
-        {renderGroup('Reservas')}
-        {renderGroup('Não relacionados')}
-      </section>
-    </div>}
-    {tab === 'Tática' && <>
-      <OpponentReport career={career} />
-      <div className={styles.presetBar} aria-label="Escalações salvas">{(Object.keys(presetLabels) as LineupPreset[]).map((name) => <div className={styles.presetSlot} key={name}>
-        <strong>{presetLabels[name]}</strong>
-        <button className={styles.secondaryButton} disabled={!systems.savedLineups.some((p) => p.name === name && p.teamId === team.id)} onClick={() => state.loadPreset(name)}>Usar {presetLabels[name]}</button>
-        <button className={styles.textButton} disabled={!lineup} onClick={() => state.savePreset(name)}>Salvar {presetLabels[name]}</button>
-      </div>)}</div>
-    </>}
-    {tab === 'Instruções' && <Panel title="Instruções da equipe" icon="news" className={views.surface}>
-      <div className={views.tacticControls}>
-        <label className={views.inline}><input type="checkbox" checked={tactic.markingIntensity === 'high'} onChange={(e) => updateTactic({ markingIntensity: e.target.checked ? 'high' : 'medium' })} />Marcação mais intensa</label>
-        <p className={styles.muted}>A marcação intensa aumenta o risco de cartões. A postura ofensiva aumenta a criação e a exposição da defesa.</p>
-        <PreparationChecklist team={team} lineup={lineup} career={career} />
-      </div>
-    </Panel>}
+    <div id={`${tabGroup}-lineup-panel`} role="tabpanel" aria-labelledby={`${tabGroup}-lineup`} hidden={tab !== 'lineup'}>
+      {tab === 'lineup' && <div className={`${views.split} ${views.lineup}`}>
+        <Panel title="Titulares" icon="lineup" className={`${views.surface} ${views.pitchPanel}`}
+          action={<span className={styles.pill}>{formationLabel(tactic.formation)}</span>}>
+          <div className={views.pitch}>
+            <TacticalPitch formation={tactic.formation} players={starters} variant="lineup"
+              previewPlayer={(index) => canDropStarter(index) ? dragged : undefined} getSlotProps={(index) => ({
+                ...dragSource(starters[index]),
+                ...starterDrop(index),
+              })} />
+          </div>
+        </Panel>
+        <section className={`${styles.panel} ${views.surface} ${views.lineupTable} ${views.dense}`}>
+          <p className={views.lineupHint}>{benchFull ? 'Banco cheio. Arraste um não relacionado sobre um reserva para trocar.' : 'Arraste jogadores sobre outro jogador para trocar ou sobre o cabeçalho da lista para mover.'}</p>
+          {renderGroup('Reservas')}
+          {renderGroup('Não relacionados')}
+        </section>
+      </div>}
+    </div>
+    <div id={`${tabGroup}-tactics-panel`} role="tabpanel" aria-labelledby={`${tabGroup}-tactics`} hidden={tab !== 'tactics'}>
+      {tab === 'tactics' && <TacticsPreparation career={career} team={team} lineup={lineup} tactic={tactic}
+        starters={positionedStarters} fitness={fitness} showLineup={() => focusTab('lineup')} />}
+    </div>
   </>;
 }

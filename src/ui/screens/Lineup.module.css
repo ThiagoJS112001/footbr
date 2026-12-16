@@ -1,0 +1,215 @@
+:global(body):has(.lineupSummary) { min-width: min(360px, 100%); }
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: .84rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.tabs button:hover { background: var(--white-soft); color: var(--text); }
+.tabs button[aria-selected='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.tabs svg { flex: none; }
+
+.lineupSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+  padding: 10px;
+}
+
+.indicators {
+  display: grid;
+  flex: 1 1 530px;
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.indicators > div {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-deep);
+}
+
+.indicators dt, .reportFacts dt { color: var(--muted); font-size: .72rem; font-weight: 600; }
+.indicators dd, .reportFacts dd { margin: 0; }
+.indicators dd:first-of-type { color: var(--indicator-ink, var(--text)); font-size: 1.15rem; font-weight: 750; line-height: 1.1; }
+.indicators dd + dd { line-height: 0; }
+.lineupActions, .planActions, .confirmActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.lineupActions { margin-left: auto; }
+
+.indicators progress, .fitnessLevel progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line);
+  appearance: none;
+}
+
+.indicators progress::-webkit-progress-bar, .fitnessLevel progress::-webkit-progress-bar { background: var(--line); }
+.indicators progress::-webkit-progress-value, .fitnessLevel progress::-webkit-progress-value { background: var(--indicator-ink, var(--accent)); border-radius: 999px; }
+.indicators progress::-moz-progress-bar, .fitnessLevel progress::-moz-progress-bar { background: var(--indicator-ink, var(--accent)); border-radius: 999px; }
+:is(.lineupSummary, .tacticsGrid) [data-tone='good'] { --indicator-ink: var(--accent-text); }
+:is(.lineupSummary, .tacticsGrid) [data-tone='warning'] { --indicator-ink: var(--warning); }
+:is(.lineupSummary, .tacticsGrid) [data-tone='danger'] { --indicator-ink: var(--danger); }
+
+.tacticsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+  max-width: 1320px;
+}
+
+.tacticsGrid > * { min-width: 0; }
+.preparationPanel > :first-child { min-height: 44px; padding: 10px 14px; }
+.preparationPanel > :first-child svg { width: 18px; height: 18px; }
+.strategyFields, .plans { display: grid; gap: 7px; padding: 10px 14px; }
+.strategyFields > div {
+  display: grid;
+  grid-template-columns: 64px minmax(98px, 140px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 43px;
+}
+
+.strategyFields label { font-size: .8rem; font-weight: 650; }
+.strategyFields select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-deep);
+  color: var(--text);
+  font-size: .83rem;
+}
+
+.strategyFields select:hover { border-color: var(--accent-line); }
+.strategyFields small, .plan p, .conditionBody p, .reportBody p, .reportEmpty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: .76rem;
+  line-height: 1.38;
+}
+
+.plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-deep);
+}
+
+.planHeader, .reportEmpty h2 { display: flex; align-items: center; gap: 8px; }
+.plan h3 { font-size: .84rem; }
+.plan p { margin-top: 3px; }
+.planState { padding: 2px 6px; border-radius: var(--radius-sm); background: var(--white-soft); color: var(--muted); font-size: .66rem; font-weight: 650; }
+.planState[data-saved='true'] { background: var(--accent-soft); color: var(--accent-text); }
+.planActions { margin-left: auto; }
+.planActions button { min-height: 32px; padding: 4px 8px; font-size: .75rem; }
+
+.conditionBody { display: grid; gap: 9px; padding: 10px 14px; }
+.conditionSummary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.conditionValue { color: var(--indicator-ink, var(--text)); font-size: 1.35rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.conditionSummary div > strong { font-size: .83rem; }
+.conditionSummary button { margin-left: auto; }
+.checklist { padding: 8px 10px; border: 1px solid var(--warning-line); border-radius: var(--radius-sm); background: var(--warning-soft); font-size: .76rem; line-height: 1.45; }
+.checklist > strong { color: var(--warning); }
+.checklist ul { margin: 4px 0 0; padding-left: 16px; }
+
+.disclosure, .reportEmpty {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-fill);
+}
+
+.disclosure > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  list-style: none;
+  cursor: pointer;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.disclosure > summary::-webkit-details-marker { display: none; }
+.disclosure > summary:hover { color: var(--accent-text); }
+.disclosure > summary > span { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.disclosure > summary svg, .reportEmpty svg { flex: none; color: var(--accent-text); }
+.disclosure[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.disclosure[open] > summary > .chevron { transform: rotate(180deg); }
+.tiredPlayers { background: var(--surface-deep); }
+.tiredPlayers > summary { padding: 8px 10px; font-size: .76rem; }
+.tiredPlayers ul { margin: 0; padding: 0 10px; list-style: none; }
+.tiredPlayers li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(57px, 102px); align-items: center; gap: 8px; padding: 7px 0; font-size: .76rem; }
+.tiredPlayers li + li { border-top: 1px solid var(--line-soft); }
+.tiredPlayers li strong { overflow-wrap: anywhere; }
+.tiredPlayers abbr { color: var(--muted); text-decoration: none; }
+.fitnessLevel { display: flex; align-items: center; gap: 6px; color: var(--indicator-ink); font-variant-numeric: tabular-nums; }
+.fitnessLevel progress { min-width: 17px; }
+
+.reportEmpty { display: grid; gap: 5px; padding: 10px 14px; }
+.reportEmpty h2 { margin: 0; font-size: .85rem; overflow-wrap: anywhere; }
+.reportBody { display: grid; gap: 8px; padding: 10px 14px; }
+.reportFacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); gap: 7px; margin: 0; }
+.reportFacts > div { display: grid; align-content: start; gap: 4px; padding: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-deep); }
+.reportFacts dd { font-size: .82rem; font-weight: 650; }
+.reportFacts dd + dd { color: var(--muted); font-size: .72rem; font-weight: 400; }
+.tacticsGrid .confirmDialog { width: min(460px, calc(100% - 32px)); }
+.confirmDialog > p { margin: 12px 18px; color: var(--muted); font-size: .85rem; line-height: 1.5; }
+.confirmActions { padding: 0 18px 14px; }
+
+@media (max-width: 1080px) {
+  .tacticsGrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .lineupActions { flex: 1 1 100%; }
+  .lineupActions button { flex: 1 1 auto; padding-inline: 10px; }
+  .strategyFields > div { grid-template-columns: 64px minmax(0, 1fr); gap: 4px 8px; padding-bottom: 4px; }
+  .strategyFields small { grid-column: 2; }
+}
+
+@media (max-width: 420px) {
+  .tabs button { gap: 5px; padding-inline: 7px; font-size: .78rem; }
+  .indicators { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .confirmActions button { flex: 1 1 auto; }
+}

@@ -6,6 +6,7 @@ import { ownTeam } from './world';
 
 export type LineupPreset = 'main' | 'reserve' | 'cup';
 export const presetLabels = { main: 'Principal', reserve: 'Reserva', cup: 'Copa' };
+export const tiredStarterFitness = 70;
 export function saveLineupPreset(career: Career, name: LineupPreset): Career {
   const team = ownTeam(career);
   const lineup = career.lineup ?? autoPickLineup(team, undefined, true);
@@ -27,8 +28,6 @@ export function preparationWarnings(team: Team, lineup: Lineup | null, previous?
     if (!player) notes.push('Um titular da escalação salva deixou o clube.');
     else if (player.injury || player.discipline.suspendedMatches) notes.push(`${player.name}: ${player.injury ? 'lesionado' : 'suspenso'}; a vaga foi reposta.`);
   }
-  const exhausted = team.squad.filter((p) => lineup.starterIds.includes(p.id) && p.fitness < 70);
-  if (exhausted.length) notes.push(`Titulares cansados: ${exhausted.map((p) => `${p.name} (${Math.round(p.fitness)}%)`).join(', ')}.`);
   const bench = team.squad.filter((p) => lineup.substituteIds.includes(p.id) && !p.injury && !p.discipline.suspendedMatches);
   if (bench.length < 5) notes.push(`Banco curto: ${bench.length} reserva(s) para até cinco substituições.`);
   if (!bench.some((p) => p.primaryPosition === 'GK')) notes.push('O banco está sem goleiro reserva.');

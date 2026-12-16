@@ -12,7 +12,7 @@ import { completedRounds, ownTeam, worldTeams } from '../src/engine/career/world
 import { autoPickLineup, playRound, simulateSeason } from '../src/engine/league';
 import { finishMatch } from '../src/engine/simulation/simulateMatch';
 import { decodeSave, encodeSave } from '../src/engine/save/save';
-import { matchInsights } from '../src/engine/career/insights';
+import { matchInsights, opponentReport } from '../src/engine/career/insights';
 
 function setup(seed = 42, index = 19): Career {
   const c = createCareer(seed);
@@ -245,6 +245,23 @@ describe('mundo ativo, copa e carreira', () => {
     ] };
     expect(matchInsights(sameMinute, game.homeTeamId).some((s) => s.includes('1 gol(s) a favor'))).toBe(true);
     expect(financeForecast(c).salaryReserve).toBe(ownTeam(c).payroll * 2);
+  });
+
+  it('calcula o relatório com mandos alternados, ignora W.O. e usa só as estatísticas registradas', () => {
+    const c = setup();
+    const fixture = c.league.schedule[0].matches[0];
+    const teamId = fixture.awayTeamId;
+    const side = { possession: 52, shots: 8, shotsOnTarget: 3, corners: 1, xG: 1.2 };
+    const other = { ...side, possession: 48, shots: 5, xG: 0.8 };
+    const away = { ...fixture, status: 'finished' as const, score: { home: 1, away: 2 }, statistics: { home: other, away: side } };
+    const home = { ...away, id: 'home', homeTeamId: teamId, awayTeamId: fixture.homeTeamId, score: { home: 1, away: 1 }, statistics: null };
+    const loss = { ...home, id: 'loss', score: { home: 1, away: 3 } };
+    const forfeit = { ...away, id: 'forfeit', forfeitTeamIds: [teamId] };
+    const report = opponentReport([away, home, loss, forfeit, fixture], teamId);
+    expect(report.games).toBe(3);
+    expect(report.results).toEqual({ wins: 1, draws: 1, losses: 1, goalsFor: 4, goalsAgainst: 5, gamesScored: 3, gamesConceded: 3 });
+    expect(report.chances).toEqual({ games: 1, shotsFor: 8, shotsAgainst: 5, xGFor: 1.2, xGAgainst: 0.8 });
+    expect(report.formations.options).toEqual([]);
   });
 
   it('mantém integridade em três temporadas para um favorito e um clube pequeno', () => {

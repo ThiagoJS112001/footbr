@@ -60,25 +60,58 @@ describe('ritmo e identidade na interface', () => {
     expect(useGameStore.getState().currentRound).toBe(2);
   });
 
-  it('salva e reaplica um plano tático mantendo-o após exportar e carregar a carreira', async () => {
+  it('salva, carrega e confirma a sobrescrita dos planos táticos, inclusive depois de carregar um slot', async () => {
     useGameStore.getState().navigate('lineup');
     render(<App />);
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Postura' }), 'defensive');
-    await user.click(screen.getByRole('button', { name: 'Tática' }));
-    await user.click(screen.getByRole('button', { name: 'Salvar Copa' }));
-    const saved = structuredClone(useGameStore.getState().lineup);
-    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Escalação' }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Postura' }), 'attacking');
-    await user.click(screen.getByRole('button', { name: 'Tática' }));
-    await user.click(screen.getByRole('button', { name: 'Usar Copa' }));
-    expect(useGameStore.getState().lineup).toEqual(saved);
-    const raw = useGameStore.getState().exportGame()!;
-    act(() => useGameStore.getState().importGame(raw));
+    await user.click(screen.getByRole('tab', { name: 'Tática e Instruções' }));
+    const plans = [
+      { name: 'Principal', formation: '4-4-2', posture: 'defensive', marking: 'low' },
+      { name: 'Reserva', formation: '3-4-3', posture: 'balanced', marking: 'medium' },
+      { name: 'Copa', formation: '4-1-2-1-2', posture: 'attacking', marking: 'high' },
+    ];
+    const formation = () => screen.getByRole('combobox', { name: 'Formação' });
+    const posture = () => screen.getByRole('combobox', { name: 'Postura' });
+    const marking = () => screen.getByRole('combobox', { name: 'Marcação' });
+    const savedLineups = [];
+    for (const plan of plans) {
+      await user.selectOptions(formation(), plan.formation);
+      await user.selectOptions(posture(), plan.posture);
+      await user.selectOptions(marking(), plan.marking);
+      await user.click(screen.getByRole('button', { name: `Salvar ${plan.name}` }));
+      savedLineups.push(structuredClone(useGameStore.getState().lineup));
+    }
+    const cupCard = screen.getByRole('heading', { name: 'Copa', level: 3 }).closest('article')!;
+    expect(within(cupCard).getByText('Salvo')).toBeVisible();
+    expect(cupCard).toHaveTextContent('4-4-2 Losango · Ofensiva · Intensa');
+    expect(useGameStore.getState().systems.savedLineups).toHaveLength(3);
+
+    await user.click(screen.getByRole('button', { name: 'Sobrescrever Principal' }));
+    const confirm = () => within(screen.getByRole('dialog', { name: 'Sobrescrever plano Principal?' }));
+    expect(useGameStore.getState().systems.savedLineups[0].lineup).toEqual(savedLineups[0]);
+    await user.click(confirm().getByRole('button', { name: 'Cancelar' }));
+    expect(useGameStore.getState().systems.savedLineups[0].lineup).toEqual(savedLineups[0]);
+    await user.click(screen.getByRole('button', { name: 'Sobrescrever Principal' }));
+    await user.click(confirm().getByRole('button', { name: 'Confirmar sobrescrita' }));
+    expect(useGameStore.getState().systems.savedLineups.find((plan) => plan.name === 'main')?.lineup).toEqual(savedLineups[2]);
+
+    const store = useGameStore.getState();
+    act(() => {
+      store.saveGame(1);
+      useGameStore.setState(initialGameData);
+      store.loadGame(1);
+    });
     expect(useGameStore.getState().error).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Escalação' }));
-    await user.click(screen.getByRole('button', { name: 'Tática' }));
-    expect(screen.getByRole('button', { name: 'Usar Copa' })).toBeEnabled();
+    await user.click(screen.getByRole('tab', { name: 'Tática e Instruções' }));
+    for (const [index, plan] of plans.entries()) {
+      const expected = index === 0 ? plans[2] : plan;
+      await user.click(screen.getByRole('button', { name: `Usar ${plan.name}` }));
+      expect(formation()).toHaveValue(expected.formation);
+      expect(posture()).toHaveValue(expected.posture);
+      expect(marking()).toHaveValue(expected.marking);
+      expect(useGameStore.getState().lineup).toEqual(savedLineups[index === 0 ? 2 : index]);
+    }
   });
 
   it('observa um jogador, mantém a seleção e sinaliza mudança no valor de mercado', async () => {

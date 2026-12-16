@@ -35,30 +35,60 @@ export function tacticalWindows(match: Match, teamId: string) {
   });
 }
 
-export function opponentReport(matches: Match[], teamId: string): string[] {
-  if (!matches.length) return [];
-  const lineups = matches.flatMap((match) => {
+function mostUsed<T extends string>(values: T[]) {
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  const frequency = Math.max(0, ...counts.values());
+  return { options: [...counts].flatMap(([value, count]) => count === frequency ? [value] : []), frequency };
+}
+
+export function opponentReport(matches: Match[], teamId: string) {
+  const recent = matches.filter((match) => match.status === 'finished' && !match.forfeitTeamIds?.length
+    && (match.homeTeamId === teamId || match.awayTeamId === teamId)).slice(-5);
+  const tactics = recent.flatMap((match) => {
     const lineup = match.homeTeamId === teamId ? match.homeLineup : match.awayLineup;
-    return lineup ? [lineup] : [];
+    return lineup ? [lineup.tactic] : [];
   });
-  const formations = new Map<string, number>();
-  for (const { tactic } of lineups) formations.set(tactic.formation, (formations.get(tactic.formation) ?? 0) + 1);
-  const common = [...formations].sort(([, a], [, b]) => b - a)[0];
-  const notes = common ? [`Formação inicial ${common[0]} em ${common[1]} de ${lineups.length} jogo(s) com escalação registrada.`] : [];
-  if (lineups.length) {
-    const intense = lineups.filter(({ tactic }) => tactic.markingIntensity === 'high').length;
-    notes.push(`Marcação intensa no início em ${intense} de ${lineups.length} jogo(s).`);
+  const postures = tactics.flatMap(({ style }) => style ? [style] : []);
+  const results = { wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0, gamesScored: 0, gamesConceded: 0 };
+  const chances = { games: 0, shotsFor: 0, shotsAgainst: 0, xGFor: 0, xGAgainst: 0 };
+  for (const match of recent) {
+    const home = match.homeTeamId === teamId;
+    if (match.score) {
+      const scored = home ? match.score.home : match.score.away;
+      const conceded = home ? match.score.away : match.score.home;
+      results[scored > conceded ? 'wins' : scored === conceded ? 'draws' : 'losses']++;
+      results.goalsFor += scored;
+      results.goalsAgainst += conceded;
+      if (scored > 0) results.gamesScored++;
+      if (conceded > 0) results.gamesConceded++;
+    }
+    if (match.statistics) {
+      const [own, other] = home ? [match.statistics.home, match.statistics.away] : [match.statistics.away, match.statistics.home];
+      chances.games++;
+      chances.shotsFor += own.shots;
+      chances.shotsAgainst += other.shots;
+      chances.xGFor += own.xG;
+      chances.xGAgainst += other.xG;
+    }
   }
-  const shotLogs = matches.flatMap((match) => {
+  const shotLogs = recent.flatMap((match) => {
     const shots = shotsByMinute(match, teamId);
     return shots ? [shots] : [];
   });
-  if (shotLogs.length) {
-    const shots = shotLogs.flat();
-    const first = shots.filter((minute) => minute <= 45).length;
-    notes.push(`Em ${shotLogs.length} jogo(s) com lances registrados, finalizou ${first} vez(es) no primeiro tempo e ${shots.length - first} no segundo.`);
-  }
-  return notes;
+  const shots = shotLogs.flat();
+  const firstHalf = shots.filter((minute) => minute <= 45).length;
+  return {
+    games: recent.length,
+    registeredLineups: tactics.length,
+    formations: mostUsed(tactics.map(({ formation }) => formation)),
+    postures: mostUsed(postures),
+    registeredPostures: postures.length,
+    intenseMarking: tactics.filter(({ markingIntensity }) => markingIntensity === 'high').length,
+    results,
+    chances,
+    shotTiming: { games: shotLogs.length, firstHalf, secondHalf: shots.length - firstHalf },
+  };
 }
 
 export function matchInsights(match: Match, teamId: string): string[] {
