@@ -210,6 +210,7 @@ describe('decisões rápidas de carreira na interface', () => {
     useGameStore.getState().navigate('market');
     render(<App />);
     const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Filtros' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Posição' }), 'GK');
     const table = screen.getByRole('table', { name: 'Jogadores no mercado' });
     await user.click(within(within(table).getAllByRole('row')[1]).getByRole('button'));
@@ -219,12 +220,12 @@ describe('decisões rápidas de carreira na interface', () => {
     expect(screen.getByText('Finalização')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Mercado' }));
     expect(screen.getByRole('region', { name: 'Negociação' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Buscar jogadores' }));
+    await user.click(screen.getByRole('button', { name: 'Fechar jogador' }));
     expect(screen.getByRole('combobox', { name: 'Posição' })).toHaveValue('GK');
     await user.click(screen.getByRole('button', { name: 'Elenco' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrar por posição' }), 'CB');
     await user.click(screen.getByRole('button', { name: 'Finanças' }));
-    expect(screen.getByText('Planejamento rápido')).toBeInTheDocument();
+    expect(screen.queryByText('Planejamento rápido')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Elenco' }));
     expect(screen.getByRole('combobox', { name: 'Filtrar por posição' })).toHaveValue('CB');
   });

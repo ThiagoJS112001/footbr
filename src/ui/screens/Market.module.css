@@ -1,0 +1,73 @@
+.page { min-width: 0; container-type: inline-size; }
+.page > header { margin-bottom: 18px; }
+.metrics { gap: 9px; margin-bottom: 16px; }
+.metrics > section { padding: 11px 14px; }
+.metrics > section > h2 { margin: 0 0 4px; }
+.metrics > section > strong { font-size: clamp(.95rem, 1.5vw, 1.3rem); }
+
+.searchPanel { padding: 13px 15px; background: var(--surface); }
+.searchBar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; align-items: stretch; }
+.searchBar label { position: relative; min-width: 0; }
+.searchBar label svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--accent-text); pointer-events: none; }
+.searchBar input {
+  width: 100%; min-height: 42px; padding: 8px 12px 8px 38px; font: inherit;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-deep); color: var(--text);
+}
+.searchBar input::placeholder { color: var(--muted); }
+.searchBar > button, .shortcuts { display: flex; align-items: center; gap: 7px; }
+.shortcuts { margin-top: 9px; flex-wrap: wrap; }
+.shortcuts button { font-size: .74rem; min-height: 32px; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 11px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.filters[hidden] { display: none; }
+.filters :is(select, input:not([type='checkbox'])) { width: 100%; min-width: 0; }
+.checks { display: grid; align-content: end; gap: 6px; color: var(--muted); font-size: .75rem; }
+.checks label { display: flex; gap: 7px; align-items: center; }
+
+.discovery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.discovery > section { min-width: 0; background: var(--surface); }
+.needs, .opportunities { list-style: none; margin: 0; padding: 5px 14px; }
+.needs li, .opportunities li { display: flex; align-items: center; gap: 9px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.needs li:last-child, .opportunities li:last-child { border-bottom: 0; }
+.needs strong { font-size: .81rem; }
+.needs small, .opportunities small { display: block; color: var(--muted); font-size: .74rem; line-height: 1.4; }
+.opportunities li { display: grid; gap: 3px; }
+.opportunities button { justify-content: flex-start; min-height: 24px; text-align: left; width: fit-content; }
+.radarAction, .draft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 14px 13px; }
+.radarAction p, .empty { color: var(--muted); margin: 0; font-size: .79rem; line-height: 1.55; }
+.empty { padding: 13px 16px; }
+.draft { padding-block: 12px; }
+
+.results tbody tr { cursor: pointer; }
+.results tbody button { text-align: left; justify-content: flex-start; }
+.results :is(th, td), .transactionTable :is(th, td) { white-space: normal; }
+.results td:first-child, .transactionTable td:first-child { min-width: 100px; }
+.results td:nth-child(5) > span { white-space: normal; }
+
+.drawer[open] {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(540px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  overscroll-behavior: contain;
+}
+.drawer h2, .drawer dd { overflow-wrap: anywhere; }
+.drawer > header { position: sticky; top: 0; z-index: 1; }
+.deal { display: grid; gap: 10px; }
+.dealFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 8px; }
+.dealFields :is(input, select) { width: 100%; min-width: 0; }
+
+@container (max-width: 720px) {
+  .discovery { grid-template-columns: minmax(0, 1fr); }
+  .results :is(th, td):is(:nth-child(3), :nth-child(6), :nth-child(8)) { display: none; }
+}
+@container (max-width: 460px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .searchPanel { padding: 9px; }
+  .results :is(th, td):nth-child(5) { display: none; }
+  .results :is(th, td) { padding-inline: 5px; }
+  .transactionTable :is(th, td):nth-child(4) { white-space: nowrap; }
+}

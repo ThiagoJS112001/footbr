@@ -72,6 +72,7 @@ export const payroll = (team: Team) => team.squad.reduce((sum, p) => sum + (p.co
 export const playerValue = (player: Player) => Math.round(10000 * (player.overall / 10) ** 3
   * (player.age <= 23 ? 1.3 : Math.max(0.3, 1.15 - (player.age - 24) * 0.07)) * (1 + prestigeOf(player)) / 1000) * 1000;
 export const askingPrice = (player: Player) => Math.round(player.marketValue * 1.15 / 1000) * 1000;
+export const sellingPrice = (player: Player) => Math.round(player.marketValue * .85 / 1000) * 1000;
 
 function prepareLeague(base: League, teams: Team[], division: number, seed: number, divisionCount = 2): League {
   const league: League = {
@@ -182,7 +183,7 @@ export function sellPlayer(career: Career, playerId: string, round: number): Car
   if (!player) throw new Error('Jogador fora do seu elenco.');
   if (activeLoan(career, playerId)) throw new Error('Jogador emprestado só pode ser negociado após o retorno.');
   if (!canSell(seller, player)) throw new Error('Mantenha pelo menos 18 jogadores e cobertura para sua formação.');
-  const price = Math.round(player.marketValue * 0.85 / 1000) * 1000;
+  const price = sellingPrice(player);
   const buyer = worldTeams(career)
     .filter((t) => t.id !== seller.id && tradeOpen(career, round, t) && spendingRoom(t) >= price + (player.contract?.salary ?? 1000) * config.salaryReserveMonths && rosterSize(career, t.id) < 35)
     .sort((a, b) => a.squad.filter((p) => p.primaryPosition === player.primaryPosition).length - b.squad.filter((p) => p.primaryPosition === player.primaryPosition).length || b.budget - a.budget)[0];

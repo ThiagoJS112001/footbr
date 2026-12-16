@@ -8,6 +8,13 @@ import { initialGameData, useGameStore } from '../../src/ui/store/gameStore';
 import { decodeSave } from '../../src/engine/save/save';
 import { useUiStore } from '../../src/ui/store/uiStore';
 
+if (!HTMLDialogElement.prototype.showModal) {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', ''); } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open'); } },
+  });
+}
+
 beforeEach(() => useGameStore.setState({ ...initialGameData }));
 afterEach(cleanup);
 
@@ -19,9 +26,8 @@ it('explica junto da proposta quando a janela do clube está fechada', () => {
   useGameStore.setState({ settings: { ...state.settings!, day: 61 }, screen: 'market' });
   useUiStore.setState({ marketSource: 'free', marketSelected: state.freeAgents[0].id });
   render(<App />);
-  expect(screen.getByRole('button', { name: 'Enviar proposta' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Enviar proposta' })).toHaveAccessibleDescription(/Janela de transferências fechada/);
-  expect(within(screen.getByRole('region', { name: 'Negociação' })).getByRole('status')).toHaveTextContent('janeiro, fevereiro, julho, agosto');
+  expect(screen.getByRole('button', { name: 'Comprar jogador' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Comprar jogador' })).toHaveAccessibleDescription(/fora da janela.*janeiro, fevereiro, julho, agosto/);
 });
 
 it('preserva calendário e mercado de uma carreira internacional', async () => {
@@ -36,6 +42,7 @@ it('preserva calendário e mercado de uma carreira internacional', async () => {
   expect(screen.getByRole('combobox', { name: 'País' })).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Temporada' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Mercado' }));
+  await user.click(screen.getByRole('button', { name: 'Filtros' }));
   await user.selectOptions(screen.getByRole('combobox', { name: 'País do clube' }), 'ENG');
   expect(screen.getByRole('option', { name: 'Premier League · Segundo plano' })).toBeInTheDocument();
   expect(screen.getByRole('table', { name: 'Jogadores no mercado' })).toBeInTheDocument();

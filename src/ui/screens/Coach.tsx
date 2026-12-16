@@ -11,12 +11,14 @@ import type { Team } from '../../engine/models';
 import { ClubBadge } from '../components/ClubBadge';
 import { DataTable } from '../components/DataTable';
 import { Icon } from '../components/Icon';
-import { Panel } from '../components/Panel';
+import { Panel, StatCard } from '../components/Panel';
+import { PageHeader } from '../components/PageHeader';
 import { careerOf, useGameStore } from '../store/gameStore';
 import { currency } from '../utils';
 import { CoachLife } from './CoachLife';
 import styles from '../App.module.css';
 import view from './Coach.module.css';
+import views from './ClubViews.module.css';
 
 const tabs = ['Minha Trajetória', 'Mercado de Técnicos', 'Vida do Treinador'] as const;
 const exits = { performance: 'Demissão por desempenho', discipline: 'Demissão disciplinar', transfer: 'Mudança de clube' };
@@ -52,9 +54,9 @@ export function CoachScreen() {
   }
 
   return <div className={view.page}>
-    <header className={view.header}>
-      <div>
-        <h1 className={styles.eyebrow}>Minha Carreira</h1>
+    <PageHeader eyebrow="TRAJETÓRIA PROFISSIONAL" title="Minha Carreira"
+      description={`Treinador de futebol · ${employed ? current?.name : 'Desempregado'} · Temporada ${career.season}`}>
+      <div className={view.headerActions}>
         <div className={view.identity}>
           {employed && current ? <ClubBadge name={current.name} image={current.identity?.facts.image} />
             : <span className={view.profileIcon}><Icon name="coach" /></span>}
@@ -72,21 +74,20 @@ export function CoachScreen() {
               <button type="button" className={view.edit} aria-label="Editar nome do treinador" title="Editar nome do treinador"
                 onClick={() => { setDraftName(coach.name); setEditing(true); }}><Pencil size={15} aria-hidden="true" /></button>
             </div>}
-            <p className={view.subtitle}>Treinador de futebol · {employed ? current?.name : 'Desempregado'} · <span className={view.seasonLabel}>Temporada {career.season}</span></p>
           </div>
         </div>
+        {(!employed || suspended) && <button className={styles.primaryButton} disabled={!!state.live || state.isAdvancing} onClick={state.coachWeek}>Avançar uma semana</button>}
       </div>
-      {(!employed || suspended) && <button className={styles.primaryButton} disabled={!!state.live || state.isAdvancing} onClick={state.coachWeek}>Avançar uma semana</button>}
-    </header>
+    </PageHeader>
 
-    <dl className={view.metrics}>
-      <div><dt>Reputação profissional</dt><dd>{coach.reputation}<span>/100</span></dd><progress aria-label="Reputação profissional" max={100} value={coach.reputation} /></div>
-      <div><dt>Integridade</dt><dd>{coach.integrity}<span>/100</span></dd><progress className={coach.integrity < 30 ? view.riskProgress : undefined} aria-label="Integridade" max={100} value={coach.integrity} /></div>
-      <div><dt>Temporadas disputadas</dt><dd>{seasons}</dd></div>
-      <div><dt>Títulos conquistados</dt><dd>{totals.titles}</dd></div>
-      <div><dt>Aproveitamento</dt><dd>{percentage}%</dd></div>
-      <div><dt>Patrimônio pessoal</dt><dd>{currency(coach.cash)}</dd></div>
-    </dl>
+    <div className={`${styles.metricGrid} ${view.metrics}`}>
+      <StatCard label="Reputação profissional" value={`${coach.reputation}/100`} detail={<progress aria-label="Reputação profissional" max={100} value={coach.reputation} />} />
+      <StatCard label="Integridade" value={`${coach.integrity}/100`} detail={<progress className={coach.integrity < 30 ? view.riskProgress : undefined} aria-label="Integridade" max={100} value={coach.integrity} />} />
+      <StatCard label="Temporadas disputadas" value={seasons} />
+      <StatCard label="Títulos conquistados" value={totals.titles} />
+      <StatCard label="Aproveitamento" value={`${percentage}%`} />
+      <StatCard label="Saldo pessoal" value={currency(coach.cash)} />
+    </div>
     {(coach.integrity < minimumIntegrity || suspended) && <div className={view.status} role="status">
       <Icon name="shield" size={18} />
       <div>
@@ -94,8 +95,8 @@ export function CoachScreen() {
         {suspended && <p>Suspensão disciplinar · {weeksLeft} {weeksLeft === 1 ? 'semana restante' : 'semanas restantes'}.</p>}
       </div>
     </div>}
-    <div className={view.tabs} role="tablist" aria-label="Seções da Minha Carreira">
-      {tabs.map((label, index) => <button type="button" key={label} id={`${tabId}-tab-${index}`} role="tab" aria-selected={tab === index}
+    <div className={`${views.tabs} ${view.tabs}`} role="tablist" aria-label="Seções da Minha Carreira">
+      {tabs.map((label, index) => <button type="button" key={label} id={`${tabId}-tab-${index}`} role="tab" className={tab === index ? styles.primaryButton : styles.secondaryButton} aria-selected={tab === index}
         aria-controls={`${tabId}-section-${index}`} tabIndex={tab === index ? 0 : -1} onClick={() => setTab(index)}
         onKeyDown={(event) => moveTab(event, index)}>{label}</button>)}
     </div>

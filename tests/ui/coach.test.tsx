@@ -7,6 +7,7 @@ import { availableJobs } from '../../src/engine/career/board';
 import { createCareer } from '../../src/engine/career/career';
 import { coachOf, dismissCoach, offeredSalary, setCoach } from '../../src/engine/career/coach';
 import { ownTeam } from '../../src/engine/career/world';
+import { simulateCareerEvent } from '../../src/engine/career/progression';
 import { App } from '../../src/ui/App';
 import { careerOf, initialGameData, useGameStore } from '../../src/ui/store/gameStore';
 import { currency } from '../../src/ui/utils';
@@ -105,14 +106,16 @@ describe('Minha Carreira', () => {
     }
   });
 
-  it('exibe a comissão técnica no planejamento financeiro do clube em separado da folha dos jogadores', async () => {
+  it('exibe o pagamento no extrato do clube após retirar o planejamento rápido', async () => {
     const career = start();
+    useGameStore.setState(simulateCareerEvent(career, null).career);
     render(<App />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Finanças' }));
     expect(screen.getByRole('heading', { name: 'Folha mensal dos jogadores' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Reserva sugerida · jogadores e comissão técnica' })).toBeVisible();
-    expect(screen.getByText(/^Comissão técnica · /)).toHaveTextContent(`${currency(coachOf(career).salary).replace(/\s/g, ' ')} por semana`);
+    expect(screen.queryByRole('heading', { name: 'Planejamento rápido' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ver extrato' }));
+    expect(screen.getByRole('table', { name: 'Extrato financeiro' })).toHaveTextContent('Salário da comissão técnica');
   });
 
   it('mostra inelegibilidade, histórico disciplinar e ausência de abordagens durante a suspensão', async () => {

@@ -6,7 +6,8 @@ import { appendTransfer, rosterSize, spendingRoom } from './market';
 import type { Prospect } from './types';
 import { ownTeam, requireManagedClub, worldTeams } from './world';
 
-const capacity = 8;
+export const youthMarketCapacity = 8;
+export const youthScoutingFee = (level: number) => (level + 1) * 3500;
 const activeProspects = (career: Career, team: Team) => clubAcademy(career, team).prospects.filter((p) => p.status === 'available');
 
 export function youthEvaluation(career: Career, buyerId: string, prospect: Prospect) {
@@ -29,7 +30,7 @@ export function scoutYouth(career: Career, id: string, round: number): Career {
   const row = youthCandidates(career).find(({ prospect }) => prospect.player.id === id);
   if (!row) throw new Error('Jovem indisponível para observação.');
   const level = youthEvaluation(career, buyer.id, row.prospect).level;
-  const fee = (level + 1) * 3500;
+  const fee = youthScoutingFee(level);
   if (level >= 3 || buyer.budget < fee) throw new Error('Não é possível realizar outra observação.');
   const next = addFinance(career, buyer.id, round, `Observação de jovem · ${row.prospect.player.name}`, -fee);
   return { ...next, systems: { ...next.systems, youthReports: [...(next.systems.youthReports ?? []).filter((item) => item.teamId !== buyer.id || item.playerId !== id),
@@ -39,6 +40,10 @@ export function scoutYouth(career: Career, id: string, round: number): Career {
 export function youthRivals(career: Career, seller: Team, prospect: Prospect, round: number) {
   return worldTeams(career).filter((team) => team.id !== seller.id && team.id !== career.selectedTeamId && clubProfile(team) === 'academy'
     && spendingRoom(team) > 140_000 && identityHash(`${team.id}:${prospect.player.id}:${round}`) % 32 === 0).slice(0, 2);
+}
+
+export function youthAskingPrice(career: Career, seller: Team, prospect: Prospect, round: number, estimate: number) {
+  return estimate * (1 + youthRivals(career, seller, prospect, round).length * .12);
 }
 
 function transferYouth(career: Career, buyer: Team, seller: Team, prospect: Prospect, fee: number, round: number): Career {
@@ -57,13 +62,13 @@ export function offerYouth(career: Career, id: string, fee: number, round: numbe
   round = transferRound(career, round);
   const buyer = ownTeam(career);
   if (!tradeOpen(career, round)) throw new Error('A janela de contratações está fechada.');
-  if (clubAcademy(career, buyer).prospects.length >= capacity) throw new Error('A base tem espaço para até oito atletas por temporada.');
+  if (clubAcademy(career, buyer).prospects.length >= youthMarketCapacity) throw new Error('A base tem espaço para até oito atletas por temporada.');
   if (!Number.isSafeInteger(fee) || fee < 1000 || fee > spendingRoom(buyer)) throw new Error('Informe um valor válido que preserve a reserva da folha.');
   const row = youthCandidates(career).find(({ prospect }) => prospect.player.id === id);
   if (!row) throw new Error('Este jovem já não está disponível.');
   const { team: seller, prospect } = row;
   const evaluation = youthEvaluation(career, buyer.id, prospect);
-  const asking = evaluation.price * (1 + youthRivals(career, seller, prospect, round).length * .12);
+  const asking = youthAskingPrice(career, seller, prospect, round, evaluation.price);
   if (fee < asking || activeProspects(career, seller).length <= 2) return { career, message: `${seller.name} recusou a proposta pelos direitos de ${prospect.player.name}.` };
   return { career: transferYouth(career, buyer, seller, prospect, fee, round), message: `${prospect.player.name} integrou as categorias de base.` };
 }
@@ -74,7 +79,7 @@ export function processAiYouth(career: Career, round: number): Career {
   const teams = worldTeams(career).filter((team) => team.id !== career.selectedTeamId || career.systems.board.status === 'dismissed');
   const buyers = teams.filter((team) => clubProfile(team) === 'academy' && tradeOpen(career, round, team)).sort((a, b) => identityHash(`${a.id}:${career.season}:${round}`) - identityHash(`${b.id}:${career.season}:${round}`));
   for (const buyer of buyers.slice(0, 2)) {
-    if (clubAcademy(next, buyer).prospects.length >= capacity) continue;
+    if (clubAcademy(next, buyer).prospects.length >= youthMarketCapacity) continue;
     const seller = teams.find((team) => team.id !== buyer.id && activeProspects(next, team).length >= 4);
     const prospect = seller && activeProspects(next, seller).filter((p) => p.player.age <= 18).sort((a, b) => b.player.overall - a.player.overall)[0];
     if (!seller || !prospect) continue;

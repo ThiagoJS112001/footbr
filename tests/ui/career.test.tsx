@@ -227,9 +227,13 @@ describe('carreira integrada', () => {
     expect(useGameStore.getState().league!.teams[0].division).toBe(2);
     await user.click(screen.getByRole('button', { name: 'Mercado' }));
     expect(screen.queryByRole('table', { name: 'Jogadores no mercado' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Oportunidades do Mercado' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Filtros' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Disponíveis para negociar' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Faixa etária' }), '18–25');
     const table = screen.getByRole('table', { name: 'Jogadores no mercado' });
-    await user.click(within(table).getAllByRole('button').find((button) => !['Jogador', 'Idade', 'Força', 'Preço pedido'].some((label) => button.textContent?.startsWith(label)))!);
+    await user.click(within(within(table).getAllByRole('row')[1]).getByRole('button'));
+    await user.click(screen.getByRole('button', { name: 'Comprar jogador' }));
     expect(screen.getByRole('region', { name: 'Negociação' })).toBeInTheDocument();
     const proposal = screen.getByRole('spinbutton', { name: 'Proposta ao clube (R$)' });
     const askingValue = (proposal as HTMLInputElement).value;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { HTMLAttributes, ReactNode } from 'react';
 import styles from './DataTable.module.css';
 
@@ -29,12 +29,12 @@ export function DataTable<T>({ caption, rows, columns, getRowId, getRowClassName
   const sort = controlledSort ?? localSort;
   const [page, setPage] = useState(0);
   const column = columns.find((candidate) => candidate.id === sort?.id);
-  const sorted = column?.sortValue && sort ? [...rows].sort((a, b) => {
+  const sorted = useMemo(() => column?.sortValue && sort ? [...rows].sort((a, b) => {
     const left = column.sortValue!(a);
     const right = column.sortValue!(b);
     const result = typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right), 'pt-BR');
     return sort.direction === 'asc' ? result : -result;
-  }) : rows;
+  }) : rows, [rows, column, sort]);
   const pages = pageSize ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
   const currentPage = Math.min(page, pages - 1);
   const visible = pageSize ? sorted.slice(currentPage * pageSize, (currentPage + 1) * pageSize) : sorted;
