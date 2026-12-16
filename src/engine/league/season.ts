@@ -4,7 +4,7 @@ import type { Player } from '../models/Player.ts';
 import type { Team } from '../models/Team.ts';
 import { createRng, randomInt } from '../generators/random.ts';
 import type { Rng } from '../generators/random.ts';
-import { startMatch, stepMatch, matchSnapshot, finishMatch } from '../simulation/simulateMatch.ts';
+import { startMatch, advanceMatch, matchSnapshot, finishMatch } from '../simulation/simulateMatch.ts';
 import type { MatchSession } from '../simulation/simulateMatch.ts';
 import { simulationConfig, usesPositionCompatibility } from '../simulation/config.ts';
 import type { SimulationConfig } from '../simulation/config.ts';
@@ -123,8 +123,18 @@ export function recoverTeam(team: Team, days: number): Team {
 export interface RoundSession {
   round: number;
   seed: number;
+  clock: number;
+  fixtures: readonly Match[];
+  kickoffs: Readonly<Record<string, number>>;
   games: MatchSession[];
   forfeits: Match[];
+}
+
+/** Horários ausentes compartilham a primeira saída registrada ou o início da rodada. */
+export function fixtureKickoffs(fixtures: readonly Match[], defaultKickoff = 0) {
+  const specified = fixtures.flatMap((fixture) => fixture.kickoffMinute === undefined ? [] : [fixture.kickoffMinute]);
+  const first = specified.length ? Math.min(...specified) : defaultKickoff;
+  return Object.fromEntries(fixtures.map((fixture) => [fixture.id, fixture.kickoffMinute ?? first]));
 }
 
 export function startRound(league: League, seed: number, lineups: Record<string, Lineup> = {}, simulation: SimulationConfig = simulationConfig, detailedTeam?: string): RoundSession {
@@ -133,12 +143,14 @@ export function startRound(league: League, seed: number, lineups: Record<string,
   const roundIndex = schedule.findIndex((round) => round.matches.some((match) => match.status !== 'finished'));
   if (roundIndex < 0) throw new Error('Temporada concluída.');
   const round = schedule[roundIndex];
-  if (round.matches.some((match) => match.status !== 'scheduled')) throw new Error('Rodada parcial ou em andamento não suportada.');
+  if (round.matches.some((match) => match.status === 'in-progress')) throw new Error('A rodada contém uma partida em andamento.');
   const rng = createRng((seed ^ Math.imul(round.round, config.seedMultiplier)) >>> 0);
   const teams = new Map(league.teams.map((team) => [team.id, team]));
   const games: MatchSession[] = [];
   const forfeits: Match[] = [];
   for (const fixture of round.matches) {
+    const matchSeed = randomInt(rng, 0, 0xffff_ffff);
+    if (fixture.status === 'finished') continue;
     const home = teams.get(fixture.homeTeamId);
     const away = teams.get(fixture.awayTeamId);
     if (!home || !away) throw new Error('Partida referencia clube fora da liga.');
@@ -146,7 +158,6 @@ export function startRound(league: League, seed: number, lineups: Record<string,
     const awayLineup = lineups[away.id] ?? pickOrForfeit(away, simulation);
     if (lineups[home.id]) validateLineup(home, homeLineup!);
     if (lineups[away.id]) validateLineup(away, awayLineup!);
-    const matchSeed = randomInt(rng, 0, 0xffff_ffff);
     if (!homeLineup || !awayLineup) {
       forfeits.push({
         ...fixture, status: 'finished', homeLineup, awayLineup,
@@ -161,31 +172,57 @@ export function startRound(league: League, seed: number, lineups: Record<string,
     game.id = fixture.id;
     games.push(game);
   }
-  return { round: round.round, seed, games, forfeits };
+  const kickoffs = fixtureKickoffs(round.matches);
+  return { round: round.round, seed, clock: Math.min(...round.matches.filter((m) => m.status !== 'finished').map((m) => kickoffs[m.id])),
+    fixtures: round.matches, kickoffs, games, forfeits };
+}
+
+export function managedRoundMatch(session: RoundSession, teamId: string | null) {
+  return session.games.find(({ home, away }) => home.team.id === teamId || away.team.id === teamId);
+}
+
+export function roundEndClock(session: RoundSession): number {
+  return Math.max(session.clock, ...session.games.map((game) => session.kickoffs[game.id] + game.config.minutes),
+    ...session.forfeits.map((match) => session.kickoffs[match.id]));
+}
+
+export function advanceRoundClock(session: RoundSession, target: number): RoundSession {
+  const clock = Math.min(roundEndClock(session), target);
+  if (clock <= session.clock) return session;
+  return { ...session, clock, games: session.games.map((game) => advanceMatch(game, clock - session.kickoffs[game.id])) };
 }
 
 export function stepRound(session: RoundSession): RoundSession {
-  return { ...session, games: session.games.map(stepMatch) };
+  const nextKickoff = Math.min(...[...session.games, ...session.forfeits].map((match) => session.kickoffs[match.id]).filter((minute) => minute > session.clock));
+  const playing = session.games.some((game) => session.kickoffs[game.id] <= session.clock && game.minute < game.config.minutes);
+  return advanceRoundClock(session, !playing && Number.isFinite(nextKickoff) ? nextKickoff : session.clock + 1);
+}
+
+export function completeRoundSession(session: RoundSession): RoundSession {
+  return advanceRoundClock(session, roundEndClock(session));
 }
 
 export function finishRound(league: League, session: RoundSession, effects: { days?: number; recovery?: number; onlyParticipants?: boolean } = {}): League {
   const roundIndex = league.schedule.findIndex((round) => round.matches.some((match) => match.status !== 'finished'));
   if (roundIndex < 0 || league.schedule[roundIndex].round !== session.round) throw new Error('Rodada inválida.');
   if (session.games.some((game) => game.minute < game.config.minutes)) throw new Error('A rodada ainda está em andamento.');
-  const matches = [...session.games.map(matchSnapshot), ...session.forfeits];
   const fixtures = league.schedule[roundIndex].matches;
+  const played = [...session.games.map(matchSnapshot), ...session.forfeits];
+  const matches = [...played, ...fixtures.filter((match) => match.status === 'finished')];
   if (matches.length !== fixtures.length || new Set(matches.map((m) => m.id)).size !== fixtures.length
     || fixtures.some((f) => !matches.some((m) => m.id === f.id && m.homeTeamId === f.homeTeamId && m.awayTeamId === f.awayTeamId && m.status === 'finished'))) throw new Error('Resultados incompatíveis com a rodada.');
   const rng = createRng((session.seed ^ Math.imul(session.round, config.seedMultiplier)) >>> 0);
   for (let i = 0; i < matches.length; i++) rng(); // As mesmas seeds consumidas ao preparar os jogos.
-  const matchByTeam = new Map(matches.flatMap((match) => [[match.homeTeamId, match], [match.awayTeamId, match]] as const));
+  const matchByTeam = new Map(played.flatMap((match) => [[match.homeTeamId, match], [match.awayTeamId, match]] as const));
+  const alreadyFinished = new Set(fixtures.filter((match) => match.status === 'finished').flatMap((match) => [match.homeTeamId, match.awayTeamId]));
   const dated = league.schedule[roundIndex].day !== undefined;
   const days = effects.days ?? (dated ? 0 : undefined);
   const recovery = effects.recovery ?? (dated ? 0 : undefined);
   const next: League = {
     ...league,
-    teams: league.teams.map((team) => effects.onlyParticipants && !matchByTeam.has(team.id) ? team : updateTeam(team, matchByTeam.get(team.id), rng, session.seed, days, recovery)),
-    schedule: league.schedule.map((entry, index) => index === roundIndex ? { ...entry, matches: fixtures.map((f) => matches.find((m) => m.id === f.id)!) } : entry),
+    teams: league.teams.map((team) => alreadyFinished.has(team.id) || effects.onlyParticipants && !matchByTeam.has(team.id) ? team
+      : updateTeam(team, matchByTeam.get(team.id), rng, session.seed, days, recovery)),
+    schedule: league.schedule.map((entry, index) => index === roundIndex ? { ...entry, matches: fixtures.map((f) => ({ ...f, ...matches.find((m) => m.id === f.id)! })) } : entry),
     standings: [],
   };
   next.standings = calculateStandings(next, session.seed);

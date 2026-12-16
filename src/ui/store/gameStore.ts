@@ -4,11 +4,11 @@ import { createImportedCareer } from '../../engine/career/imported';
 import { create } from 'zustand';
 import { autoPickLineup, LineupUnavailableError } from '../../engine/league';
 import { formationSlots, lineupSlotIds, maxReserves, validateLineup } from '../../engine/league/lineup';
-import { startRound, stepRound } from '../../engine/league/season';
+import { advanceRoundClock, completeRoundSession, managedRoundMatch, roundEndClock, startRound, stepRound } from '../../engine/league/season';
 import type { RoundSession } from '../../engine/league/season';
-import { changeMatchFormation, changeMatchStyle, finishMatch, moveMatchPlayer, substitutePlayer } from '../../engine/simulation/simulateMatch';
+import { changeMatchFormation, changeMatchMarking, changeMatchStyle, moveMatchPlayer, substitutePlayer } from '../../engine/simulation/simulateMatch';
 import type { League, Tactic } from '../../engine/models';
-import type { Formation, PlayingStyle } from '../../engine/models/Tactic';
+import type { Formation, MarkingIntensity, PlayingStyle } from '../../engine/models/Tactic';
 import { buyPlayer, createCareer, nextSeason, seasonSeed, sellPlayer } from '../../engine/career/career';
 import { negotiateRenewal } from '../../engine/career/renewals';
 import { finePlayer } from '../../engine/career/discipline';
@@ -89,6 +89,7 @@ interface GameActions {
   togglePause: () => void;
   setSpeed: (speed: number) => void;
   changeStyle: (style: PlayingStyle) => void;
+  changeMarking: (intensity: MarkingIntensity) => void;
   substitute: (outId: string, inId: string) => void;
   changeFormation: (formation: Formation) => void;
   moveOnPitch: (id: string, slot: number) => void;
@@ -134,12 +135,21 @@ function replay(data: SaveData): RoundSession | null {
   const cup = competition === 'league' ? undefined : managedCup(c, competition);
   const version = data.progress.engineVersion ?? (worldTeams(c).every((t) => t.squad.every((p) => p.trait === undefined)) ? 1 : 2);
   const config = version === 1 ? { ...simulationConfig, personality: false } : version === 2 ? { ...simulationConfig, legacyPositions: true as const } : simulationConfig;
-  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : seasonSeed(c), { ...(c.lineup ? { [c.selectedTeamId!]: c.lineup } : {}), ...data.progress.lineups }, config, c.settings ? c.selectedTeamId! : undefined);
+  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : seasonSeed(c),
+    { ...(c.lineup ? { [c.selectedTeamId!]: c.lineup } : {}), ...data.progress.lineups }, config,
+    c.settings || data.progress.compactRivals ? c.selectedTeamId! : undefined);
+  const fixture = live.fixtures.find((match) => match.homeTeamId === c.selectedTeamId || match.awayTeamId === c.selectedTeamId);
+  const kickoff = fixture ? live.kickoffs[fixture.id] : live.clock;
+  const clock = data.progress.clock ?? kickoff + data.progress.minute;
+  if (clock < kickoff || clock > roundEndClock(live)) throw new Error('Relógio da rodada inválido no save.');
   for (const command of data.progress.commands) {
-    while ((live.games[0]?.minute ?? 90) < command.minute) live = stepRound(live);
+    live = advanceRoundClock(live, kickoff + command.minute);
     live = applyCommand(live, c.selectedTeamId!, command);
   }
-  while ((live.games[0]?.minute ?? 90) < data.progress.minute) live = stepRound(live);
+  live = advanceRoundClock(live, clock);
+  if (data.progress.clock !== undefined && (managedRoundMatch(live, c.selectedTeamId)?.minute ?? 0) !== data.progress.minute) {
+    throw new Error('Minuto da partida incompatível com a rodada salva.');
+  }
   return live;
 }
 function applyCommand(live: RoundSession, teamId: string, command: MatchCommand): RoundSession {
@@ -149,6 +159,7 @@ function applyCommand(live: RoundSession, teamId: string, command: MatchCommand)
     found = true;
     switch (command.type) {
       case 'style': return changeMatchStyle(game, teamId, command.style);
+      case 'marking': return changeMatchMarking(game, teamId, command.intensity);
       case 'substitution': return substitutePlayer(game, teamId, command.outId, command.inId, command.freePositioning);
       case 'formation': return changeMatchFormation(game, teamId, command.formation);
       case 'position': return moveMatchPlayer(game, teamId, command.playerId, command.slot);
@@ -163,7 +174,9 @@ function saveProgress(state: GameData): SaveData['progress'] {
   if (!live) return null;
   const lineups = Object.fromEntries([...live.games.flatMap((game) => [[game.home.team.id, game.initialHomeLineup], [game.away.team.id, game.initialAwayLineup]]),
     ...live.forfeits.flatMap((match) => [[match.homeTeamId, match.homeLineup], [match.awayTeamId, match.awayLineup]])].filter((entry) => entry[1] !== null));
-  return { minute: live.games[0]?.minute ?? 0, commands: state.commands, competition: state.liveCompetition, lineups,
+  return { minute: managedRoundMatch(live, state.selectedTeamId)?.minute ?? 0, clock: live.clock,
+    ...(live.games.some((game) => game.config.compact) ? { compactRivals: true as const } : {}),
+    commands: state.commands, competition: state.liveCompetition, lineups,
     engineVersion: live.games[0]?.config.personality === false ? 1 : live.games[0]?.config.legacyPositions ? 2 : 3 };
 }
 
@@ -181,7 +194,9 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       const { live, selectedTeamId, paused, commands } = get();
       if (!live || !selectedTeamId) return;
       if (!paused) throw new Error('Pause a partida para ajustar a equipe.');
-      const command = create(live.games[0]?.minute ?? 0);
+      const managed = managedRoundMatch(live, selectedTeamId);
+      if (!managed) throw new Error('Seu clube não está em campo.');
+      const command = create(managed.minute);
       set({ live: applyCommand(live, selectedTeamId, command), commands: [...commands, command], error: null });
       autoSave();
     } catch (error) { fail(error); }
@@ -454,31 +469,35 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
           }
         }
         const lineup = currentLineup();
-        const { session: live, competition } = startCareerEvent(c, lineup);
+        const { session, competition } = startCareerEvent(c, lineup, true);
+        const fixture = session.fixtures.find((match) => match.homeTeamId === c.selectedTeamId || match.awayTeamId === c.selectedTeamId);
+        const live = fixture ? advanceRoundClock(session, session.kickoffs[fixture.id]) : session;
         set({ lineup, live, liveCompetition: competition, screen: 'match', paused: false, commands: [], error: null, message: null });
         autoSave();
       } catch (error) { fail(error); }
     },
     tickMatch: () => {
-      const { live, league, paused } = get();
+      const { live, league, paused, selectedTeamId, liveCompetition } = get();
       if (!live || !league || paused) return;
       try {
         const next = stepRound(live);
-        if (next.games.every((g) => g.minute >= g.config.minutes)) commitCareer(finishCareerEvent(careerOf(get()), get().liveCompetition, next), get().liveCompetition, next.round);
-        else { set({ live: next }); autoSave(); }
+        const interval = managedRoundMatch(live, selectedTeamId)?.minute === 44 && managedRoundMatch(next, selectedTeamId)?.minute === 45;
+        if (next.clock >= roundEndClock(next)) commitCareer(finishCareerEvent(careerOf(get()), liveCompetition, next), liveCompetition, next.round);
+        else { set({ live: next, paused: interval }); autoSave(); }
       } catch (error) { set({ paused: true }); fail(error); }
     },
     finishMatchNow: () => {
       const { live, league } = get();
       if (!live || !league) return;
       try {
-        const finished = { ...live, games: live.games.map(finishMatch) };
+        const finished = completeRoundSession(live);
         commitCareer(finishCareerEvent(careerOf(get()), get().liveCompetition, finished), get().liveCompetition, finished.round);
       } catch (error) { fail(error); }
     },
-    togglePause: () => set({ paused: !get().paused }),
+    togglePause: () => { if (get().live) set({ paused: !get().paused }); },
     setSpeed: (speed) => { if ([1, 2, 4, 8].includes(speed)) set({ speed }); },
     changeStyle: (style) => liveCommand((minute) => ({ minute, type: 'style', style })),
+    changeMarking: (intensity) => liveCommand((minute) => ({ minute, type: 'marking', intensity })),
     substitute: (outId, inId) => liveCommand((minute) => ({ minute, type: 'substitution', outId, inId, freePositioning: true })),
     changeFormation: (formation) => liveCommand((minute) => ({ minute, type: 'formation', formation })),
     moveOnPitch: (playerId, slot) => liveCommand((minute) => ({ minute, type: 'position', playerId, slot })),
@@ -562,9 +581,9 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         const club = state.league?.teams.find((item) => item.id === state.selectedTeamId);
         const summary = state.settings && club ? { teamName: club.name, leagueName: state.league!.name, season: state.season } : undefined;
         let stored: string;
-        if (state.settings && progress) {
+        if (progress) {
           if (!liveBase || liveBase.league !== state.league || liveBase.systems !== state.systems) {
-            liveBase = { league: state.league, systems: state.systems, serialized: encodeStoredSave(encodeSave(saveData(state, null)), true) };
+            liveBase = { league: state.league, systems: state.systems, serialized: encodeStoredSave(encodeSave(saveData(state, null)), !!state.settings) };
           }
           stored = encodeStoredLiveSave(liveBase.serialized, progress);
         } else {

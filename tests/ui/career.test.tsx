@@ -72,7 +72,7 @@ describe('carreira integrada', () => {
     expect(screen.getByRole('heading', { name: 'Escalação e tática' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Avançar' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Jogar partida' }));
-    expect(screen.getByRole('heading', { name: 'Bola rolando' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rodada ao Vivo' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Avançar' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Simular até o fim' }));
     await user.click(within(screen.getByRole('navigation', { name: 'Navegação principal' })).getByRole('button', { name: 'Central do Clube' }));
@@ -166,7 +166,7 @@ describe('carreira integrada', () => {
     useGameStore.getState().kickOff();
     render(<App />);
     const user = userEvent.setup();
-    expect(screen.getByRole('heading', { name: 'Bola rolando' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rodada ao Vivo' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Sai' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Pausar partida' }));
     expect(screen.getByRole('heading', { name: 'Partida pausada' })).toBeInTheDocument();
@@ -208,7 +208,7 @@ describe('carreira integrada', () => {
     await user.click(screen.getByRole('button', { name: '4×' }));
     expect(useGameStore.getState().speed).toBe(4);
     await user.click(screen.getByRole('button', { name: 'Retomar partida' }));
-    expect(screen.getByRole('heading', { name: 'Bola rolando' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rodada ao Vivo' })).toBeInTheDocument();
   });
 
   it('permite assumir um clube da segunda divisão e comprar com proposta pela interface', async () => {

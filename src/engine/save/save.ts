@@ -2,7 +2,7 @@ import { allCups, cupDay, cupGuests, dueCupRound, managedCup } from '../career/c
 import type { Cup } from '../career/types';
 import { allWorldLeagues, arrangeDivisions, worldLeagues, worldTeams } from '../career/world';
 import type { Career } from '../career/career';
-import type { Formation, PlayingStyle } from '../models/Tactic';
+import type { Formation, MarkingIntensity, PlayingStyle } from '../models/Tactic';
 import { calculateStandings, generateSchedule } from '../league';
 import { autoPickLineup, formationSlots, formations, LineupUnavailableError, maxReserves, selectReserves, validateLineup } from '../league/lineup';
 import type { Lineup } from '../models';
@@ -20,13 +20,15 @@ import { careerWeek } from '../career/coach';
 
 export type MatchCommand = { minute: number } & (
   { type: 'style'; style: PlayingStyle }
+  | { type: 'marking'; intensity: MarkingIntensity }
   | { type: 'substitution'; outId: string; inId: string; freePositioning?: true }
   | { type: 'formation'; formation: Formation }
   | { type: 'position'; playerId: string; slot: number }
 );
 export interface SaveData {
   career: Career;
-  progress: { minute: number; commands: MatchCommand[]; competition?: Competition; lineups?: Record<string, Lineup>; engineVersion?: 1 | 2 | 3 } | null;
+  progress: { minute: number; clock?: number; compactRivals?: true; commands: MatchCommand[]; competition?: Competition; lineups?: Record<string, Lineup>; engineVersion?: 1 | 2 | 3 } | null;
+  pendingKickoffs?: Record<string, number>;
   lastRound: number | null;
   lastCompetition?: Competition;
   lastCupRound?: number | null;
@@ -75,7 +77,8 @@ const event: Check = (v) => object(v) && range(0, 90)(v.minute) && text(v.teamId
   || v.type === 'injury' && text(v.playerId) && text(v.description)
   || v.type === 'substitution' && text(v.playerOutId) && text(v.playerInId));
 const stats = shape({ possession: number, shots: range(0, 1000), shotsOnTarget: range(0, 1000), corners: range(0, 1000), xG: number });
-const match = shape({ id: text, homeTeamId: text, awayTeamId: text, status: oneOf('scheduled', 'finished'), homeLineup: nullable(lineup), awayLineup: nullable(lineup),
+const kickoff = range(0, 1439);
+const match = shape({ id: text, homeTeamId: text, awayTeamId: text, kickoffMinute: optional(kickoff), status: oneOf('scheduled', 'finished'), homeLineup: nullable(lineup), awayLineup: nullable(lineup),
   goalkeeping: optional(list(shape({ playerId: text, minutes: range(0, 90), conceded: range(0, 90), saves: optional(range(0, 90)) }), 32)),
   commentary: optional(list(shape({ minute: range(1, 90), teamId: text, playerId: optional(text), playerName: optional(text), keeperId: optional(text), kind: oneOf('save', 'miss', 'chance', 'pressure'), text }), 300)),
   managedCoach: optional(shape({ teamId: text, name: text })),
@@ -87,6 +90,7 @@ const standing = shape({ teamId: text, played: integer, wins: integer, draws: in
 const league = shape({ id: text, name: text, competitionId: optional(text), teams: list(team, 40), schedule: list(shape({ round: range(1, 100), day: optional(range(0, seasonDays - 1)), matches: list(match, 20) }), 100), standings: list(standing, 40),
   rules: shape({ promotionSpots: range(0, 4), qualificationSpots: range(0, 4), relegationSpots: range(0, 4), tiebreaks: optional(list(oneOf('wins', 'goalDifference', 'goalsFor'), 3)) }) });
 const command: Check = (v) => object(v) && range(0, 89)(v.minute) && (v.type === 'style' && oneOf('defensive', 'balanced', 'attacking')(v.style)
+  || v.type === 'marking' && oneOf('low', 'medium', 'high')(v.intensity)
   || v.type === 'substitution' && text(v.outId) && text(v.inId) && (v.freePositioning === undefined || v.freePositioning === true)
   || v.type === 'formation' && oneOf(...formations)(v.formation) || v.type === 'position' && text(v.playerId) && range(0, 10)(v.slot));
 const sourceSeason = { name: text, year: range(1900, 2200) };
@@ -105,7 +109,9 @@ const career = shape({ league, otherLeague: league, extraLeague: optional(league
   history: list(shape({ teamId: optional(text), teamName: optional(text), cupChampion: optional(text), season: integer, division: oneOf(1, 2, 3), position: integer, points: integer, champion: text, topScorer: text, promoted: list(text, 4), relegated: list(text, 4) }), 1000),
   freeAgents: list(player, 1000), news: list(text, 20) });
 const competition = oneOf('league', 'cup', 'state', 'continental', 'continental-secondary');
-const dataCheck = shape({ career, progress: nullable(shape({ minute: range(0, 89), commands: list(command, 1000), competition: optional(competition),
+const dataCheck = shape({ career,
+  pendingKickoffs: optional((v) => object(v) && Object.keys(v).length <= 10000 && Object.entries(v).every(([id, minute]) => text(id) && kickoff(minute))),
+  progress: nullable(shape({ minute: range(0, 90), clock: optional(range(0, 1529)), compactRivals: optional(oneOf(true)), commands: list(command, 1000), competition: optional(competition),
   engineVersion: optional(oneOf(1, 2, 3)),
   lineups: optional((v) => object(v) && Object.entries(v).length <= 60 && Object.values(v).every(lineup)) })), lastRound: nullable(range(1, 38)), lastCompetition: optional(competition), lastCupRound: optional(nullable(range(1, 6))) });
 const cupCheck = shape({ id: text, name: text, status: oneOf('active', 'deferred'), byeTeamIds: list(text, 24), championId: nullable(text),
@@ -171,8 +177,12 @@ const systemsCheck = shape({
 
 export function encodeSave(data: SaveData): string {
   if (!data.career.settings) return JSON.stringify({ version: 2, data });
-  const leagues = allWorldLeagues(data.career).map((league) => ({ ...league, standings: [], schedule: league.schedule.filter((round) => round.matches.every((match) => match.status === 'finished')) }));
-  return JSON.stringify({ version: 3, data: { ...data, career: { ...data.career, ...arrangeDivisions(leagues, leagues[0]) } } });
+  const world = allWorldLeagues(data.career);
+  const kickoffEntries = world.flatMap((league) => league.schedule.flatMap((round) => round.matches.flatMap((match) =>
+    match.status === 'scheduled' && match.kickoffMinute !== undefined ? [[match.id, match.kickoffMinute] as const] : [])));
+  const leagues = world.map((league) => ({ ...league, standings: [], schedule: league.schedule.filter((round) => round.matches.every((match) => match.status === 'finished')) }));
+  const pendingKickoffs = kickoffEntries.length ? Object.fromEntries(kickoffEntries) : undefined;
+  return JSON.stringify({ version: 3, data: { ...data, pendingKickoffs, career: { ...data.career, ...arrangeDivisions(leagues, leagues[0]) } } });
 }
 
 /** O arquivo é dado externo: rejeita versões e referências inválidas antes de tocar na carreira. */
@@ -185,6 +195,7 @@ export function decodeSave(raw: string): SaveData {
   const c = data.career;
   const divisions = worldLeagues(c);
   const allLeagues = allWorldLeagues(c);
+  const pendingKickoffs = new Map(Object.entries(data.pendingKickoffs ?? {}));
   if ((parsed.version === 3) !== !!c.settings || !c.settings && (c.additionalLeagues || allLeagues.some((league) => league.competitionId))) throw new Error('Estrutura da carreira inválida.');
   if ((c.settings?.databaseVersion === editionDatabaseVersion) !== !!c.source?.edition) throw new Error('Versão do catálogo da carreira inválida.');
   if (c.settings && (allLeagues.length !== leagueCatalog.length || new Set(allLeagues.map((league) => league.competitionId)).size !== leagueCatalog.length
@@ -227,11 +238,18 @@ export function decodeSave(raw: string): SaveData {
     if (c.settings && definition) {
       const rest = expected.slice(l.schedule.length);
       if (rest[0] && rest[0].day! < c.settings.day) throw new Error('Partida pendente antes da data da carreira.');
+      if (pendingKickoffs.size) for (const round of rest) for (const match of round.matches) {
+        const minute = pendingKickoffs.get(match.id);
+        if (minute === undefined) continue;
+        match.kickoffMinute = minute;
+        pendingKickoffs.delete(match.id);
+      }
       l.schedule.push(...rest);
       l.rules = configuredRules(definition, c.settings.activeLeagueIds);
     }
     l.standings = l.schedule.length ? calculateStandings(l, seed) : [];
   }
+  if (pendingKickoffs.size || data.progress?.minute === 90 && data.progress.clock === undefined) throw new Error('Horário da partida inválido no save.');
   const completed = (l: Career['league']) => l.schedule.filter((r) => r.matches.every((m) => m.status === 'finished')).length;
   if (!c.settings && divisions.some((league) => completed(c.league) !== completed(league)) || data.lastRound !== null && data.lastRound > completed(c.league)) throw new Error('Divisões fora de sincronia no save.');
   if (data.progress && ((data.progress.competition ?? 'league') === 'league' && (completed(c.league) >= c.league.schedule.length

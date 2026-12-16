@@ -1,7 +1,7 @@
 import type { Lineup, Match, MatchEvent, MatchScore, MatchStatistics, TeamMatchStatistics } from '../models/Match.ts';
 import type { Player, PlayerPosition } from '../models/Player.ts';
 import type { Team } from '../models/Team.ts';
-import type { Formation, PlayingStyle } from '../models/Tactic.ts';
+import type { Formation, MarkingIntensity, PlayingStyle } from '../models/Tactic.ts';
 import { createRng, pick } from '../generators/random.ts';
 import type { Rng } from '../generators/random.ts';
 import { simulationConfig, usesPositionCompatibility } from './config.ts';
@@ -304,20 +304,32 @@ function tick(session: MatchSession): void {
 
 /** Um passo puro e serializável; nenhuma decisão sorteia novamente minutos passados. */
 export function stepMatch(session: MatchSession): MatchSession {
+  return advanceMatch(session, session.minute + 1);
+}
+
+export function advanceMatch(session: MatchSession, minute: number): MatchSession {
+  const target = Math.min(minute, session.config.minutes);
+  if (target <= session.minute) return session;
   const next = structuredClone(session);
-  tick(next);
+  while (next.minute < target) tick(next);
   return next;
 }
 
 export function finishMatch(session: MatchSession): MatchSession {
-  const next = structuredClone(session);
-  while (next.minute < next.config.minutes) tick(next);
-  return next;
+  return advanceMatch(session, session.config.minutes);
+}
+
+export function liveMatchStatistics(session: MatchSession): MatchStatistics {
+  const { home, away, config, minute } = session;
+  const possession = minute ? round(home.possessionMinutes / minute * 100, config.possessionDecimals) : 50;
+  return {
+    home: { ...home.stats, possession, xG: round(home.stats.xG, config.xGDecimals) },
+    away: { ...away.stats, possession: round(100 - possession, config.possessionDecimals), xG: round(away.stats.xG, config.xGDecimals) },
+  };
 }
 
 export function matchSnapshot(session: MatchSession): Match {
   const { home: h, away: a, config } = session;
-  const homePossession = session.minute ? round(h.possessionMinutes / session.minute * 100, config.possessionDecimals) : 50;
   const used = config.compact ? new Set(session.events.flatMap((event) => event.type === 'substitution' ? [event.playerInId] : [])) : undefined;
   const lineup = (source: Lineup) => {
     const result = structuredClone(source);
@@ -333,10 +345,7 @@ export function matchSnapshot(session: MatchSession): Match {
       goalkeeping: [h, a].flatMap((side) => Object.entries(side.goalkeeping).map(([playerId, stats]) => ({ playerId, ...stats }))),
     } : {}),
     ...(!config.compact ? { commentary: structuredClone(session.commentary), styleChanges: structuredClone(session.styleChanges) } : {}),
-    statistics: {
-      home: { ...h.stats, possession: homePossession, xG: round(h.stats.xG, config.xGDecimals) },
-      away: { ...a.stats, possession: round(100 - homePossession, config.possessionDecimals), xG: round(a.stats.xG, config.xGDecimals) },
-    },
+    statistics: liveMatchStatistics(session),
   };
 }
 
@@ -356,6 +365,13 @@ function sideToAdjust(session: MatchSession, teamId: string): Side {
   const side = session.home.team.id === teamId ? session.home : session.away.team.id === teamId ? session.away : null;
   if (!side) throw new Error('Clube fora da partida.');
   return side;
+}
+
+export function changeMatchMarking(session: MatchSession, teamId: string, intensity: MarkingIntensity): MatchSession {
+  if (!['low', 'medium', 'high'].includes(intensity)) throw new Error('Marcação inválida.');
+  const next = structuredClone(session);
+  sideToAdjust(next, teamId).team.lineup.tactic.markingIntensity = intensity;
+  return next;
 }
 
 export function substitutePlayer(session: MatchSession, teamId: string, outId: string, inId: string, enableFreePositioning = false): MatchSession {

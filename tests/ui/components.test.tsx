@@ -179,10 +179,10 @@ describe('componentes da interface', () => {
     expect(decodeSave(useGameStore.getState().exportGame()!).career.lineup?.tactic.formation).toBe('4-1-2-1-2');
     await user.click(screen.getByRole('button', { name: 'Central do Clube' }));
     await user.click(screen.getByRole('button', { name: 'Acompanhar ao vivo' }));
-    expect(screen.getByRole('heading', { name: 'Bola rolando' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rodada ao Vivo' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Simular até o fim' }));
     await waitFor(() => expect(useGameStore.getState().systems.lastSummary?.competition).toBe('state'));
-    expect(screen.getByRole('heading', { name: 'Apito final' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Fim da Rodada' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Próxima rodada' }));
     for (let i = 0; i < 2 && useGameStore.getState().currentRound === 1; i++) {
       await playDashboardRound(user);

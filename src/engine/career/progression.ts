@@ -1,9 +1,8 @@
 import type { Lineup } from '../models';
 import { autoPickLineup, LineupUnavailableError, playRound } from '../league';
 import { maxReserves } from '../league/lineup';
-import { finishRound, startRound } from '../league/season';
+import { completeRoundSession, finishRound, startRound } from '../league/season';
 import type { RoundSession } from '../league/season';
-import { finishMatch } from '../simulation/simulateMatch';
 import type { Career } from './career';
 import { nextSeason, seasonSeed, settleLeagueRound, settleRound } from './career';
 import { allCups, competitionTeams, dueCupRound, finishCupRound, managedCup, resolveBackgroundCup, startCupRound } from './cup';
@@ -72,12 +71,12 @@ export function repairLineup(career: Career, preferred?: Lineup | null): Career 
     return { ...career, lineup };
   } catch (error) { if (error instanceof LineupUnavailableError) return { ...career, lineup: null }; throw error; }
 }
-export function startCareerEvent(career: Career, lineup: Lineup | null): { competition: Competition; session: RoundSession } {
+export function startCareerEvent(career: Career, lineup: Lineup | null, compactRivals = !!career.settings): { competition: Competition; session: RoundSession } {
   if (career.systems.board.status === 'dismissed') throw new Error('Seu vínculo foi encerrado. Escolha uma proposta na Diretoria para continuar.');
   if (coachSuspended(career)) throw new Error('Cumpra a suspensão avançando uma semana em Minha Carreira.');
   const competition = nextCompetition(career);
-  const session = competition !== 'league' ? startCupRound(career, lineup, {}, managedCup(career, competition)) : startRound(career.league, seasonSeed(career), lineup ? { [career.selectedTeamId!]: lineup } : {},
-    simulationConfig, career.settings ? career.selectedTeamId! : undefined);
+  const session = competition !== 'league' ? startCupRound(career, lineup, {}, managedCup(career, competition), compactRivals) : startRound(career.league, seasonSeed(career), lineup ? { [career.selectedTeamId!]: lineup } : {},
+    simulationConfig, compactRivals ? career.selectedTeamId! : undefined);
   return { competition, session };
 }
 export function finishCareerEvent(career: Career, competition: Competition, session: RoundSession): Career {
@@ -154,7 +153,7 @@ export function simulateCareerEvent(career: Career, lineup: Lineup | null): { ca
     lineup = repairLineup(career, lineup).lineup;
   }
   const { competition, session } = startCareerEvent(career, lineup);
-  const finished = { ...session, games: session.games.map(finishMatch) };
+  const finished = completeRoundSession(session);
   return { career: finishCareerEvent({ ...career, lineup }, competition, finished), competition, round: finished.round };
 }
 export function financeForecast(career: Career) {

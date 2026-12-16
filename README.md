@@ -28,7 +28,7 @@ Para dados reais, copie [.env.example](.env.example) para `.env`, preencha `API_
 ## Mudanças, por prioridade
 
 1. **Escalação e tática:** 11 titulares por posição, escolha dos reservas, cinco formações, postura e marcação. Escalação automática opcional; suas escolhas são mantidas entre rodadas, com reposição dos desfalques.
-2. **Partida com decisões:** simulação minuto a minuto, pausa, velocidades 1×/2×/5×, cinco substituições e mudança de postura. Os outros jogos da divisão avançam junto. “Simular até o fim” usa o mesmo motor, a partir do minuto atual.
+2. **Rodada ao Vivo:** placares e lances sincronizados, com o seu jogo fixo no topo da lista. Velocidades 1×/2×/4×/8×, pausa geral e intervalo aos 45 minutos. No Modo Técnico, ajuste formação, postura e marcação ou faça até cinco substituições. “Simular até o fim” conclui a sessão a partir do estado atual.
 3. **Salvar e continuar:** automático, três slots, exportação/importação JSON e migração dos saves anteriores. Partidas da liga ou copa retomam no mesmo minuto, com escalações e decisões preservadas. O armazenamento local é comprimido para acomodar carreiras mais longas.
 4. **Mercado ativo e finanças:** a IA contrata por necessidade e envia propostas pelos seus jogadores, sem vender ninguém sem aceite. Janelas 1–4 e 20–23. Extrato, projeção de quatro semanas, reserva sugerida de salários, bilheteria líquida, patrocínio, manutenção, juros e premiação.
 5. **Copa e carreira contínua:** 60 clubes em três divisões, com quatro acessos e rebaixamentos entre divisões vizinhas. A temporada abre com um estadual de quatro clubes. A copa nacional tem seis etapas, e a partir da segunda temporada há duas copas continentais. Evolução por idade, potencial e minutos jogados, aposentadorias e contratos. Histórico de campanhas, recordes, transferências e estatísticas individuais.
@@ -41,7 +41,7 @@ Escolha a divisão e o clube. Na **Central do Clube**, ajuste titulares, formaç
 
 Na preparação, o **Relatório do adversário** usa até os cinco últimos jogos disponíveis da liga para mostrar formação, marcação inicial e finalizações por tempo. Após a partida, a análise compara as finalizações a favor e contra em intervalos de até 15 minutos de cada lado de trocas e mudanças de postura.
 
-Na Central, **J** joga uma rodada. Durante a partida ao vivo, **Espaço** pausa ou retoma, e **1**, **2** ou **5** ajustam a velocidade. **Simular até a próxima decisão** para diante de uma proposta pendente, clássico, jogo de copa, avaliação da diretoria ou fim de temporada. Use **Jogar rodada** para passar individualmente por um jogo que acionou a pausa.
+Na Central, **J** joga uma rodada. Na Rodada ao Vivo, **Espaço** pausa ou retoma todos os jogos, e **1**, **2**, **4** ou **8** ajustam a velocidade. Selecione um confronto para consultar seus dados. Em carreiras internacionais, o filtro também mostra outras competições da mesma data. **Simular até a próxima decisão** para diante de uma proposta pendente, clássico, jogo de copa, avaliação da diretoria ou fim de temporada. Use **Jogar rodada** para passar individualmente por um jogo que acionou a pausa.
 
 No elenco, clique no nome para ver atributos, estatísticas de cada temporada, títulos e contrato. Use **Comparar jogadores** antes de trocar um titular ou contratar. Renove contratos antes de começar outra temporada: atletas sem renovação ficam livres. No mercado, clique no nome para negociar e consulte as propostas recebidas.
 

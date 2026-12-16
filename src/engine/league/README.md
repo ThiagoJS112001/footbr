@@ -42,7 +42,17 @@ aceita qualquer atleta elegível em qualquer função, registrada em
 anterior e repõe os desfalques. `validateLineup` valida uma escalação manual.
 `playRound(league, seed, lineups)` aceita escalações por ID de clube. Para jogos
 acompanhados, `startRound`, `stepRound` e `finishRound` usam as mesmas seeds e
-regras do avanço direto. Resultados incompletos não podem confirmar a rodada.
+regras do avanço direto. O relógio da sessão avança os jogos que já começaram.
+`kickoffMinute` permite horários relativos ao início do dia. Os calendários
+gerados atualmente agrupam por data e os confrontos sem hora compartilham a
+abertura. Horários futuros ficam agendados, e o relógio pula períodos sem
+jogos em andamento. Resultados incompletos não podem confirmar a rodada.
+
+Na carreira internacional, o calendário continua processando as outras
+competições compactamente. A Rodada ao Vivo usa apenas os confrontos da mesma
+data e revela seus eventos conforme o relógio, com as estatísticas completas
+liberadas no encerramento de cada partida. Os saves guardam o relógio, as
+escalações iniciais e os comandos do técnico para reconstruir a sessão.
 
 `getPlayerSeasonStats` soma jogos, minutos e gols a partir das escalações e dos
 eventos, inclusive substituições e saídas por lesão/expulsão. A artilharia guarda

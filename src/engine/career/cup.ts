@@ -1,8 +1,7 @@
 import { generateTeam } from '../generators/team';
 import type { League, Lineup, Match, Team } from '../models';
 import { createRng, randomInt } from '../generators/random';
-import { finishMatch } from '../simulation/simulateMatch';
-import { finishRound, startRound } from '../league/season';
+import { completeRoundSession, finishRound, startRound } from '../league/season';
 import type { RoundSession } from '../league/season';
 import type { Cup, CupRound } from './types';
 import type { Career } from './career';
@@ -45,9 +44,9 @@ export function cupLeague(career: Career, cup = career.systems.cup): League {
   const participants = new Set(stage.matches.flatMap((match) => [match.homeTeamId, match.awayTeamId]));
   return { id: cup.id, name: cup.name, teams: [...worldTeams(career), ...cupGuests(cup)].filter((team) => participants.has(team.id)), schedule: [{ round: stage.round, matches: stage.matches }], standings: [], rules: { promotionSpots: 0, qualificationSpots: 0, relegationSpots: 0 } };
 }
-export function startCupRound(career: Career, lineup?: Lineup | null, overrides: Record<string, Lineup> = {}, cup = career.systems.cup): RoundSession {
+export function startCupRound(career: Career, lineup?: Lineup | null, overrides: Record<string, Lineup> = {}, cup = career.systems.cup, compactRivals = !!career.settings): RoundSession {
   return startRound(cupLeague(career, cup), (seasonSeed(career) ^ 0xc0ffee) >>> 0, { ...overrides, ...(lineup && career.selectedTeamId ? { [career.selectedTeamId]: lineup } : {}) },
-    simulationConfig, career.settings ? career.selectedTeamId ?? '' : undefined);
+    simulationConfig, compactRivals ? career.selectedTeamId ?? '' : undefined);
 }
 
 /** Pênaltis decidem o vencedor sem somar gols à artilharia ou ao placar dos 90 minutos. */
@@ -71,8 +70,11 @@ export function finishCupRound(career: Career, session: RoundSession, cup = care
   if (!stage || stage.round !== session.round) throw new Error('Etapa de copa incompatível.');
   const league = finishRound(cupLeague(career, cup), session, { days: 0, recovery: 0, onlyParticipants: true });
   const rng = createRng((session.seed ^ stage.round) >>> 0);
-  const matches = league.schedule[0].matches.map((m) => noteManagedCoach(
-    decideCupMatch(m, league.teams.find((t) => t.id === m.homeTeamId)!, league.teams.find((t) => t.id === m.awayTeamId)!, randomInt(rng, 0, 0xffff_ffff)), career.selectedTeamId, coachName));
+  const matches = league.schedule[0].matches.map((m) => {
+    const seed = randomInt(rng, 0, 0xffff_ffff);
+    return m.winnerTeamId ? m : noteManagedCoach(
+      decideCupMatch(m, league.teams.find((t) => t.id === m.homeTeamId)!, league.teams.find((t) => t.id === m.awayTeamId)!, seed), career.selectedTeamId, coachName);
+  });
   const winners = matches.map((m) => m.winnerTeamId!);
   const nextIds = stage.round === 1 ? [...winners, ...cup.byeTeamIds] : winners;
   let next = replaceTeams(career, league.teams);
@@ -85,7 +87,9 @@ export function finishCupRound(career: Career, session: RoundSession, cup = care
     stateCups: next.systems.stateCups?.map((item) => item.id === cup.id ? updated : item),
     continentalCups: next.systems.continentalCups?.map((item) => item.id === cup.id ? updated : item),
   } };
+  const previouslyDecided = new Set(stage.matches.filter((match) => match.status === 'finished' && match.winnerTeamId).map((match) => match.id));
   for (const match of matches) {
+    if (previouslyDecided.has(match.id)) continue;
     const home = worldTeams(next).find((t) => t.id === match.homeTeamId)!;
     if (home && !match.forfeitTeamIds?.length) next = addFinance(next, home.id, stage.afterRound, `Copa · bilheteria · ${stage.name}`, Math.round(home.stadium.capacity * Math.min(1, .65 * derbyAttendance(career, home, match.awayTeamId)) * home.stadium.ticketPrice * config.netGateShare));
     if (!cup.guestIds?.includes(match.winnerTeamId!)) next = addFinance(next, match.winnerTeamId!, stage.afterRound, `Copa · premiação · ${stage.name}`, [80000, 160000, 320000, 600000, 1000000, 2000000][stage.round - 1]);
@@ -96,7 +100,7 @@ export function finishCupRound(career: Career, session: RoundSession, cup = care
 }
 export function playCupRound(career: Career, cup = career.systems.cup): Career {
   const session = startCupRound(career, null, {}, cup);
-  return finishCupRound(career, { ...session, games: session.games.map(finishMatch) }, cup);
+  return finishCupRound(career, completeRoundSession(session), cup);
 }
 /** Rodadas sem o clube do técnico são resolvidas automaticamente. */
 export function resolveBackgroundCup(career: Career, includeSelected = false): Career {

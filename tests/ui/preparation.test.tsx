@@ -121,7 +121,7 @@ it('consulta resultados registrados e começa uma partida internacional pela aba
   expect(details).not.toHaveAttribute('open');
   await user.selectOptions(screen.getByRole('combobox', { name: 'Postura' }), 'attacking');
   await user.click(screen.getByRole('button', { name: 'Jogar partida' }));
-  expect(screen.getByRole('heading', { name: 'Bola rolando' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Rodada ao Vivo' })).toBeVisible();
   expect(useGameStore.getState().lineup?.tactic.style).toBe('attacking');
   expect(useGameStore.getState().settings?.activeLeagueIds).toEqual(['GER-1']);
 });
