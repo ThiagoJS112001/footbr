@@ -11,11 +11,12 @@ import { padRound } from '../utils';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
 import { worldLeagues } from '../../engine/career/world';
-import { countryOf, leagueCatalog, serieBPlayoffs } from '../../engine/career/leagueCatalog';
-import { seasonSeed } from '../../engine/career/career';
+import { countryOf, playableLeagueCatalog, serieBPlayoffs, spanishEditionLabel } from '../../engine/career/leagueCatalog';
+import { leagueSeed } from '../../engine/career/career';
 import { projectedContinentalGroups } from '../../engine/career/cup';
-import { groupStandings, leagueComplete, phaseNames, promotedClubs, regularPhaseRounds, serieCLeagueFormat } from '../../engine/league/phases';
+import { groupStandings, leagueComplete, phaseNames, promotedClubs, regularPhaseRounds, serieCLeagueFormat, spanishPhase } from '../../engine/league/phases';
 import { LeagueBracket } from '../components/LeagueBracket';
+import { spanishEuropeanPlaces, spanishFormat } from '../../engine/career/spainRules';
 
 const permanence: StandingZone = { label: 'Permanência', tone: 'neutral' };
 const relegation: StandingZone = { label: 'Rebaixamento', tone: 'relegated' };
@@ -29,7 +30,7 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
   const { season, settings } = career;
   const [divisionId, setDivisionId] = useState(own.id);
   const [groupId, setGroupId] = useState('');
-  const divisions = worldLeagues(career).sort((a, b) => settings ? leagueCatalog.findIndex((entry) => entry.id === a.id) - leagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
+  const divisions = worldLeagues(career).sort((a, b) => settings ? playableLeagueCatalog.findIndex((entry) => entry.id === a.id) - playableLeagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
   const league = divisions.find((item) => item.id === divisionId) ?? divisions[0] ?? own;
   const serieC = serieCLeagueFormat(league);
   const groups = [...(league.phases && (league.phases.groups.length > 1 || serieC) ? league.phases.groups : []),
@@ -38,14 +39,29 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
   const quadrangular = !!league.phases?.quadrangulars?.includes(group);
   const groupTeams = new Set(group?.teamIds);
   const table = group ? { ...league, teams: league.teams.filter((team) => groupTeams.has(team.id)),
-    standings: groupStandings(league, group, seasonSeed(career), quadrangular) } : league;
+    standings: groupStandings(league, group, leagueSeed(career, league), quadrangular) } : league;
+  const spain = spanishPhase(league);
+  const format = spain && spanishFormat(league.id, spain.year);
+  const playoffEntrants = new Set(spain ? league.schedule.find((round) => round.phase === phaseNames.semifinals)?.matches.flatMap((match) => [match.homeTeamId, match.awayTeamId]) : []);
+  const spainDirect = new Set(spain?.promoted?.slice(0, (format?.direct ?? 0) * (format?.groups ?? 0)));
+  const spainPromoted = new Set(spain?.promoted);
+  const spainRelegated = new Set(spain?.relegated);
+  const european = spain?.kind === 'ESP-1' ? spanishEuropeanPlaces(spain.year) : [];
+  const europeanZones = new Map(european.map(({ position, competition }): [number, StandingZone] =>
+    [position, { label: `Vaga projetada · ${competition}`, tone: 'qualified' }]));
   const playoffPositions = new Set(serieBPlayoffs.pairings.flat().map((index) => index + 1));
   const confirmedPlayoffs = league.phases?.kind === 'BR-B' && leagueComplete(league);
   const promotions = new Set(confirmedPlayoffs ? promotedClubs(league) : []);
   const continental = settings?.pyramidVersion && league.id === 'BR-A' ? projectedContinentalGroups(career) : undefined;
   const continentalZones = new Map((continental ?? []).flatMap(({ name, teams }): [string, StandingZone][] =>
     teams.map((id) => [id, { label: `Vaga projetada · ${name}`, tone: 'qualified' }])));
-  const zoneFor = league.phases?.kind === 'BR-B' ? (row: LeagueStanding) => {
+  const zoneFor = spain && format ? (row: LeagueStanding) => {
+    if (spain.relegated ? spainRelegated.has(row.teamId) : row.relegated) return relegation;
+    if (spainDirect.has(row.teamId) || !spain.promoted && row.position <= format.direct) return directPromotion;
+    if (spainPromoted.has(row.teamId)) return playoffPromotion;
+    if (!leagueComplete(league) && (playoffEntrants.has(row.teamId) || !spain.promoted && format.direct > 0 && row.position <= format.direct + 4)) return playoffZone;
+    return europeanZones.get(row.position) ?? permanence;
+  } : league.phases?.kind === 'BR-B' ? (row: LeagueStanding) => {
     if (row.position <= serieBPlayoffs.directSpots) return directPromotion;
     if (row.relegated) return relegation;
     if (promotions.has(row.teamId)) return playoffPromotion;
@@ -56,7 +72,9 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
     if (!row.relegated) return qualification ?? permanence;
     return qualification ? { ...relegation, label: `${relegation.label} · ${qualification.label}` } : relegation;
   } : undefined;
-  const zoneLegend = league.phases?.kind === 'BR-B' ? [directPromotion, confirmedPlayoffs ? playoffPromotion : playoffZone, permanence, relegation]
+  const zoneLegend = spain ? [...new Map([...europeanZones.values()].map((zone) => [zone.label, zone])).values(),
+    ...(format?.direct ? [directPromotion, leagueComplete(league) ? playoffPromotion : playoffZone] : []), permanence, relegation]
+    : league.phases?.kind === 'BR-B' ? [directPromotion, confirmedPlayoffs ? playoffPromotion : playoffZone, permanence, relegation]
     .filter((zone) => zone !== relegation || league.rules.relegationSpots)
     : continental ? [...new Map([...continentalZones.values()].map((zone) => [zone.label, zone])).values(), permanence,
       ...(league.rules.relegationSpots ? [relegation] : [])] : undefined;
@@ -92,7 +110,7 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
           </select>
         </label>}
         <span className={styles.pill}><Icon name="cup" size={16} />{league.name}</span>
-        <span className={styles.pill}>{league.phases ? `Edição ${league.phases.year}` : `Temporada ${padRound(season)}`}</span>
+        <span className={styles.pill}>{spain ? spanishEditionLabel(spain.year) : league.phases ? `Edição ${league.phases.year}` : `Temporada ${padRound(season)}`}</span>
       </div>
     </PageHeader>
     {serieC?.provisional && <p role="status" className={styles.notice}>Fases decisivas e critérios de classificação em configuração provisória do FootBR.</p>}

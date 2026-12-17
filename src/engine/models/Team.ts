@@ -13,6 +13,9 @@ export interface Stadium {
 export interface Team {
   countryId?: CountryId;
   leagueId?: string;
+  parentClubId?: string;
+  latitude?: number;
+  longitude?: number;
   profile?: ClubProfile;
   identity?: ImportedIdentity<ClubFacts>;
   id: string;

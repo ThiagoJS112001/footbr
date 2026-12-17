@@ -1,0 +1,115 @@
+.season20 {
+  color: #f4f9f6;
+  background: #06111b;
+  font-family: Inter, Arial, sans-serif;
+  overflow: hidden;
+}
+.season20-stadium { overflow: hidden; }
+.season20-stadium img { width: 100%; height: 100%; object-fit: cover; object-position: 57% 50%; }
+.season20-stadium::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(155deg, #06111b 8%, #071d28ec 52%, #041217ed 95%);
+}
+.season20-stadium.is-cover::after {
+  background: linear-gradient(180deg, #04101bd4, #061a28a8 42%, #042820c2 73%, #04101bfc),
+    linear-gradient(90deg, #05101bc9, #05101b22);
+}
+.season20-opening, .season20-feature { position: absolute; inset: 100px 84px; }
+.season20-brand {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 42px;
+  font-weight: 850;
+  letter-spacing: -.045em;
+}
+.season20-brand img { width: 64px; height: 64px; object-fit: contain; }
+.season20-brand span, .season20-end-name span { color: #70f1a6; }
+.season20-opening-copy { position: absolute; top: 272px; }
+.season20-title {
+  display: grid;
+  width: max-content;
+  font-size: 132px;
+  font-weight: 890;
+  line-height: .98;
+  letter-spacing: -.047em;
+}
+.season20-opening-copy .season20-title { font-size: 158px; }
+.season20-accent { color: #71f3a8; }
+.season20-path {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 23px;
+  bottom: 104px;
+  font-size: 58px;
+  font-weight: 820;
+}
+.season20-path span {
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 108px;
+  border-radius: 14px;
+  border: 2px solid #99e5bc62;
+  background: #061b23d9;
+}
+.season20-path span:first-child { color: #71f3a8; }
+.season20-path span:last-child { color: #17231b; background: #f3d866; border-color: #f3d866; }
+.season20-path b { color: #78cda7; font-size: 37px; font-weight: 550; }
+.season20-feature { top: 112px; }
+.season20-game-shot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 388px;
+  display: flex;
+  overflow: hidden;
+  border: 2px solid #72f1ab76;
+  border-radius: 22px;
+  background: #07181c;
+  box-shadow: 0 36px 78px #000a;
+}
+.season20-game-shot img { display: block; width: 100%; object-fit: contain; }
+.season20-feature-note {
+  position: absolute;
+  bottom: 28px;
+  width: 100%;
+  text-align: center;
+  font-size: 43px;
+  font-weight: 640;
+  letter-spacing: -.045em;
+  color: #e2f5ed;
+}
+.season20-tactics .season20-game-shot { top: 319px; width: 578px; margin: auto; }
+.season20-match .season20-game-shot { top: 370px; aspect-ratio: 674 / 347; }
+.season20-match .season20-game-shot img { align-self: flex-start; }
+.season20-league .season20-feature-note { bottom: 110px; }
+.season20-match .season20-feature-note { bottom: 72px; }
+.season20-goal {
+  position: absolute;
+  right: 22px;
+  top: 330px;
+  padding: 12px 32px;
+  border-radius: 10px;
+  color: #132316;
+  background: #f3d866;
+  font-size: 58px;
+  font-weight: 900;
+  letter-spacing: -.06em;
+  box-shadow: 0 10px 28px #0008;
+}
+.season20-end {
+  position: absolute;
+  inset: 100px 84px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+}
+.season20-end-mark img { display: block; width: 242px; height: 242px; object-fit: contain; }
+.season20-end-name { margin-top: 18px; font-size: 188px; line-height: 1; font-weight: 900; letter-spacing: -.058em; }
+.season20-end-year { color: #f3d866; font-size: 100px; line-height: 1.12; font-weight: 850; letter-spacing: -.047em; }
+.season20-end-note { margin-top: 28px; color: #d5f0e5; font-size: 48px; font-weight: 640; letter-spacing: -.047em; }

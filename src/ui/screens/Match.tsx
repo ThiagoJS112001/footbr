@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { League, MatchEvent, MatchStatistics, Team } from '../../engine/models';
 import { managedRoundMatch } from '../../engine/league/season';
-import { fixturePhase } from '../../engine/league/phases';
+import { fixturePhase, spanishPhase } from '../../engine/league/phases';
 import { liveMatchStatistics } from '../../engine/simulation/simulateMatch';
 import { competitionTeams, cupDay, managedCup } from '../../engine/career/cup';
 import { liveRoundScores, notableRoundEvent, recordedRoundScores, simultaneousCompetitions, type RoundScore } from '../../engine/career/liveRound';
@@ -33,7 +33,8 @@ function kickoffTime(minute: number) {
 function matchStatus(match: RoundScore) {
   if (match.status === 'scheduled') return match.kickoffMinute === undefined ? 'Agendado' : `Agendado · ${kickoffTime(match.kickoffMinute)}`;
   if (match.forfeitTeamIds?.length) return 'Encerrado · W.O.';
-  if (match.status === 'finished') return match.penalties ? `Pên. ${match.penalties.home}–${match.penalties.away}` : 'Encerrado';
+  if (match.status === 'finished') return match.penalties ? `Pên. ${match.penalties.home}–${match.penalties.away}`
+    : match.extraTime ? 'Encerrado · Prorrogação' : 'Encerrado';
   return `${match.minute}′`;
 }
 
@@ -155,7 +156,8 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   ].filter(Boolean).join(' · ');
   const session = live && managedRoundMatch(live, team.id);
   const technical = !!session && paused && session.minute < session.config.minutes;
-  const interval = technical && session.minute === 45;
+  const extraInterval = technical && session.minute === 105;
+  const interval = technical && (session.minute === 45 || extraInterval);
   const currentFilter = filter === 'all' || background.some((group) => group.id === filter) ? filter : '';
   const enabledGroups = background.filter((group) => currentFilter === 'all' || currentFilter === group.id);
   const recorded = new Map([...mainMatches, ...enabledGroups.flatMap(({ matches }) => matches)].map((match) => [match.id, match]));
@@ -195,8 +197,9 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const runningMinute = primary.find((match) => match.status === 'in-progress')?.minute;
   const minute = own?.status === 'in-progress' ? own.minute : runningMinute ?? own?.minute ?? 0;
   const timed = mainMatches.some((match) => match.kickoffMinute !== undefined);
-  const phaseLabel = interval ? 'Intervalo' : paused ? 'Pausado'
-    : own?.status === 'finished' ? 'Seu jogo encerrado' : minute < 45 ? '1º tempo' : '2º tempo';
+  const phaseLabel = extraInterval ? 'Intervalo da prorrogação' : interval ? 'Intervalo' : paused ? 'Pausado'
+    : own?.status === 'finished' ? 'Seu jogo encerrado' : session?.config.minutes === 120 && minute >= 90 ? 'Prorrogação'
+      : minute < 45 ? '1º tempo' : '2º tempo';
   const complete = !live && seasonComplete(career);
   const next = !live && !complete ? nextManagedMatch(career) : undefined;
   return <div className={css.screen}>
@@ -210,7 +213,7 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
     {!live && showStandings && <RoundStandingsDialog league={league} teamId={team.id} onClose={() => setShowStandings(false)} />}
     {live && <div className={`${styles.panel} ${css.toolbar}`}>
       <button className={styles.primaryButton} onClick={togglePause} aria-keyshortcuts="Space"><Icon name={paused ? 'match' : 'clock'} size={18} />
-        {interval ? 'Iniciar segundo tempo' : paused ? 'Retomar partida' : 'Pausar partida'}</button>
+        {extraInterval ? 'Retomar prorrogação' : interval ? 'Iniciar segundo tempo' : paused ? 'Retomar partida' : 'Pausar partida'}</button>
       {!paused && session && session.minute < session.config.minutes &&
         <button className={styles.secondaryButton} onClick={togglePause}><Icon name="target" size={18} />Modo Técnico</button>}
       <div className={css.speed} role="group" aria-label="Velocidade da partida"><span>Velocidade</span>
@@ -220,7 +223,8 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
       <button className={styles.secondaryButton} onClick={finishMatchNow}><Icon name="next" size={18} />Simular até o fim</button>
     </div>}
 
-    {technical ? <MatchTechnical key={session.id} session={session} team={team} heading={interval ? 'Intervalo — 45 minutos' : 'Partida pausada'} /> : null}
+    {technical ? <MatchTechnical key={session.id} session={session} team={team}
+      heading={extraInterval ? 'Intervalo da prorrogação · 105 minutos' : interval ? 'Intervalo — 45 minutos' : 'Partida pausada'} /> : null}
     <div className={css.overview}>
       <Panel title={live ? 'Jogos da rodada' : 'Resultados da rodada'} icon="cup" className={css.matchBoard}
         action={background.length > 0 && <label className={styles.filterLabel}>Competição
@@ -273,13 +277,16 @@ function RoundStandingsDialog({ league, teamId, onClose }: { league: League; tea
     dialog.showModal();
     return () => dialog.close();
   }, []);
-
+  const phases = spanishPhase(league);
+  const group = phases && phases.groups.length > 1 ? phases.groups.find((entry) => entry.teamIds.includes(teamId)) : undefined;
+  const ids = new Set(group?.teamIds);
+  const table = group ? { ...league, teams: league.teams.filter(({ id }) => ids.has(id)), standings: league.standings.filter(({ teamId }) => ids.has(teamId)) } : league;
   return <dialog ref={ref} className={`${views.clubDialog} ${css.standingsDialog}`} aria-labelledby={title}
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className={views.clubDialogHeader}>
-      <div><h2 id={title}>Classificação</h2><p>{league.name}</p></div>
+      <div><h2 id={title}>Classificação</h2><p>{league.name}{group && ` · ${group.id}`}</p></div>
       <button type="button" className={styles.secondaryButton} aria-label="Fechar classificação" onClick={onClose}><Icon name="close" size={18} /></button>
     </header>
-    <StandingsTable league={league} selectedTeamId={teamId} />
+    <StandingsTable league={table} selectedTeamId={teamId} />
   </dialog>;
 }

@@ -1,12 +1,13 @@
 import type { League, LeagueRound, LeagueStanding, Match } from '../models';
 import type { LeagueGroup, LeaguePhases } from '../models/League';
 import { regionalGroups } from '../career/brazil';
-import { currentPyramidVersion, pyramidFirstYear, roundRobinRounds, serieBPlayoffs, serieCFormat, serieDFormat } from '../career/leagueCatalog';
+import { currentPyramidVersion, isSpanishLeague, pyramidFirstYear, roundRobinRounds, serieBPlayoffs, serieCFormat, serieDFormat } from '../career/leagueCatalog';
 import type { LeagueDefinition, PyramidVersion } from '../career/leagueCatalog';
 import { pyramidDates } from '../career/pyramidCalendar';
 import { generateSchedule } from './calendar';
 import { calculateStandings } from './standings';
 import { penaltyShootout } from './penalties';
+import { spanishDates, spanishEuropeanPlaces, spanishFormat, spanishGroups } from '../career/spainRules';
 
 export const phaseNames = {
   groups: 'Fase de grupos', first: 'Primeira fase', quadrangulars: 'Quadrangulares',
@@ -19,25 +20,38 @@ const eliminationStages = new Map([[64, phaseNames.second], [32, phaseNames.thir
 
 const isFinished = (round: LeagueRound) => round.matches.every(({ status }) => status === 'finished');
 const dateFor = (phases: LeaguePhases) => {
+  if (phases.dates) return phases.dates;
   const { kind, year, finalRound } = phases;
   if (kind === 'BR-B') return [...pyramidDates(phases.groupRounds, 78, 322, year === pyramidFirstYear ? [174, 205] : undefined), 326, 330];
   return pyramidDates(finalRound, 93, kind === 'BR-D' ? 254 : 303, year === pyramidFirstYear ? [169, 190] : undefined);
 };
 
-function groupSchedule(groups: LeagueGroup[], legs: 1 | 2, phase: string, dates: readonly number[], offset = 0): LeagueRound[] {
+function groupSchedule(groups: LeagueGroup[], legs: 1 | 2, phase: string, dates: readonly number[], offset = 0, prefix = `${offset}`): LeagueRound[] {
   const schedules = groups.map(({ teamIds }) => generateSchedule(teamIds, legs));
   return schedules[0].map((_, index) => ({
     round: offset + index + 1, day: dates[offset + index], phase,
-    matches: schedules.flatMap((schedule) => schedule[index].matches.map((match) => ({ ...match, id: `${offset}-${match.id}` }))),
+    matches: schedules.flatMap((schedule) => schedule[index].matches.map((match) => ({ ...match, id: `${prefix}-${match.id}` }))),
   }));
 }
 
-export function setupLeaguePhases(league: League, definition: LeagueDefinition, year: number, version: PyramidVersion): League {
+export function setupLeaguePhases(league: League, definition: LeagueDefinition, year: number, version: PyramidVersion,
+  spain?: { year: number; offset: number }): League {
   const group = (id: string, teamIds: string[], advance: number, relegate = 0): LeagueGroup => ({ id, teamIds, advance, relegate });
   const ids = league.teams.map(({ id }) => id);
   let phases: LeaguePhases;
   let legs = definition.legs;
-  if (league.id === 'BR-D') {
+  if (spain && isSpanishLeague(league.id)) {
+    const format = spanishFormat(league.id, spain.year);
+    const groups = spanishGroups(league.teams, format.groups);
+    const groupRounds = roundRobinRounds(ids.length / format.groups, legs);
+    const kind = league.id;
+    phases = { kind, year: spain.year, groupRounds, finalRound: groupRounds + format.playoffDates.length,
+      groups: groups.map((teams, index) => group(format.groups === 1 ? 'Pontos corridos' : `Grupo ${index + 1}`,
+        teams.map(({ id }) => id), format.direct, league.rules.relegationSpots / format.groups)),
+      dates: spanishDates(format, spain.year, groupRounds, spain.offset) };
+    league = { ...league, rules: { ...league.rules, tableTiebreak: 'rfef', tiebreaks: ['goalDifference', 'goalsFor'],
+      qualificationSpots: kind === 'ESP-1' ? spanishEuropeanPlaces(spain.year).length : format.direct } };
+  } else if (league.id === 'BR-D') {
     const rules = serieDFormat;
     legs = rules.groupLegs;
     const groupRounds = roundRobinRounds(rules.groupSize, legs);
@@ -83,7 +97,8 @@ export function setupLeaguePhases(league: League, definition: LeagueDefinition, 
     phases = { kind: 'BR-B', year, version, groupRounds, finalRound: groupRounds + 2, groups: [group('Pontos corridos', ids, 0, league.rules.relegationSpots)] };
   } else return league;
   const title = phases.groups.length > 1 ? phaseNames.groups : phaseNames.first;
-  return { ...league, phases, schedule: groupSchedule(phases.groups, legs, title, dateFor(phases)) };
+  const prefix = spain && isSpanishLeague(league.id) ? `${league.id}-${spain.year}` : undefined;
+  return { ...league, phases, schedule: groupSchedule(phases.groups, legs, title, dateFor(phases), 0, prefix) };
 }
 
 export const regularPhaseRounds = (league: League) => league.phases?.groupRounds ?? league.schedule.length;
@@ -99,10 +114,24 @@ export function groupStandings(league: League, group: LeagueGroup, seed: number,
   const ids = new Set(group.teamIds);
   const rounds = quadrangular ? league.schedule.filter((round) => round.phase === phaseNames.quadrangulars)
     : league.schedule.slice(0, regularPhaseRounds(league));
-  return calculateStandings({ ...league, teams: league.teams.filter((team) => ids.has(team.id)),
+  const standings = calculateStandings({ ...league, teams: league.teams.filter((team) => ids.has(team.id)),
     schedule: rounds.map((round) => ({ ...round, matches: round.matches.filter((match) => ids.has(match.homeTeamId)) })),
     rules: { ...league.rules, qualificationSpots: group.advance, relegationSpots: group.relegate } }, seed,
-  { mode: quadrangular ? 'head-to-head-goals' : serieCLeagueFormat(league)?.tableTiebreak ?? 'head-to-head-goals' });
+  { mode: quadrangular ? 'head-to-head-goals' : league.rules.tableTiebreak === 'rfef' ? 'rfef'
+    : serieCLeagueFormat(league)?.tableTiebreak ?? 'head-to-head-goals' });
+  const phase = spanishPhase(league);
+  return phase?.relegated ? standings.map((row) => ({ ...row, relegated: phase.relegated!.includes(row.teamId),
+    qualified: phase.promoted?.includes(row.teamId) ?? row.qualified })) : standings;
+}
+
+export const spanishPhase = (league: League) => league.phases && isSpanishLeague(league.phases.kind) ? league.phases : undefined;
+
+export function leagueChampions(league: League) {
+  const phase = spanishPhase(league);
+  return phase && phase.groups.length > 1 ? phase.groups.flatMap((group) => {
+    const winner = league.standings.find((row) => group.teamIds.includes(row.teamId));
+    return winner ? [winner.teamId] : [];
+  }) : league.standings[0] ? [league.standings[0].teamId] : [];
 }
 
 export const promotedClubs = (league: League) => league.rules.promotionSpots
@@ -120,10 +149,11 @@ const crossGroups = (ids: string[]) => Array.from({ length: ids.length / 8 }, (_
 function appendTies(league: League, stages: { phase: string; pairs: Pair[] }[]) {
   const dates = dateFor(league.phases!);
   const offset = league.schedule.length;
+  const prefix = spanishPhase(league) ? `${league.id}-${league.phases!.year}` : league.id;
   const rounds = ([1, 2] as const).map((leg): LeagueRound => ({
     round: offset + leg, day: dates[offset + leg - 1], phase: stages.length === 1 ? stages[0].phase : phaseNames.semifinals, leg,
     matches: stages.flatMap(({ phase, pairs }) => pairs.map(([favorite, opponent], index): Match => ({
-      id: `${league.id}-${offset}-${phase === phaseNames.playoffs ? 'playoff-' : ''}${index + 1}-${leg}`,
+      id: `${prefix}-${offset}-${phase === phaseNames.playoffs ? 'playoff-' : ''}${index + 1}-${leg}`,
       homeTeamId: leg === 1 ? opponent : favorite, awayTeamId: leg === 1 ? favorite : opponent,
       status: 'scheduled', score: null, events: [], statistics: null, homeLineup: null, awayLineup: null,
     }))),
@@ -140,6 +170,16 @@ function decideTies(league: League, round: LeagueRound, seed: number, restore: b
   const teams = new Map(league.teams.map((team) => [team.id, team]));
   const matches = round.matches.map((match, index) => {
     const score = aggregateScore(first.matches[index], match)!;
+    if (spanishPhase(league)) {
+      const regulationMargin = score.home - score.away - match.events.reduce((margin, event) =>
+        margin + (event.minute > 90 && event.type === 'goal' ? event.teamId === match.homeTeamId ? 1 : -1 : 0), 0);
+      const extra = regulationMargin === 0 && !match.forfeitTeamIds?.length && !first.matches[index].forfeitTeamIds?.length;
+      const winnerTeamId = score.home >= score.away ? match.homeTeamId : match.awayTeamId;
+      if (restore && (match.penalties || match.winnerTeamId !== winnerTeamId || !!match.extraTime !== extra)) {
+        throw new Error('Desempate espanhol inválido no save.');
+      }
+      return { ...match, winnerTeamId };
+    }
     const tiebreak = league.phases!.kind === 'BR-B' ? serieBPlayoffs.tiebreak
       : league.phases!.kind === 'BR-D' ? fixturePhase(round, match) === phaseNames.playoffs ? serieDFormat.playoffTiebreak : serieDFormat.tiebreak
       : serieCLeagueFormat(league)?.laterStages?.finalTiebreak;
@@ -177,6 +217,45 @@ function phaseRanking(league: League, seed: number, round?: LeagueRound) {
   });
 }
 
+function closeSpanishRound(league: League, round: LeagueRound, seed: number, restore: boolean): League {
+  const phases = league.phases!;
+  const format = spanishFormat(league.id, phases.year);
+  if (round.round <= phases.groupRounds) {
+    const tables = format.groups === 1 ? [calculateStandings(league, seed,
+      { round: league.standings.length ? round.matches : undefined })]
+      : phases.groups.map((group) => groupStandings(league, group, seed));
+    league.standings = tables.flat();
+    if (round.round !== phases.groupRounds || !isFinished(round)) return league;
+    const forced = phases.administrative ?? [];
+    const relegated = tables.flatMap((table) => {
+      const inGroup = table.filter(({ teamId }) => forced.includes(teamId));
+      return [...inGroup, ...table.filter(({ teamId }) => !forced.includes(teamId)).reverse()
+        .slice(0, Math.max(0, league.rules.relegationSpots / format.groups - inGroup.length))];
+    });
+    const excess = relegated.length - league.rules.relegationSpots;
+    const reprieved = new Set(relegated.filter(({ teamId }) => !forced.includes(teamId)).sort((a, b) => a.position - b.position
+      || b.points - a.points || b.goalDifference - a.goalDifference || a.teamId.localeCompare(b.teamId)).slice(0, Math.max(0, excess)).map(({ teamId }) => teamId));
+    phases.relegated = relegated.map(({ teamId }) => teamId).filter((id) => !reprieved.has(id));
+    league.standings = league.standings.map((row) => ({ ...row, relegated: phases.relegated!.includes(row.teamId) }));
+    if (!format.semifinals.length) return league;
+    const blocked = new Set([...phases.relegated, ...(phases.ineligible ?? [])]);
+    const eligible = tables.map((table) => table.filter(({ teamId }) => !blocked.has(teamId)).map(({ teamId }) => teamId));
+    phases.playoffSeeds = Object.fromEntries(eligible.flatMap((ids) => ids.map((id, index) => [id, index])));
+    phases.promoted = eligible.flatMap((ids) => ids.slice(0, format.direct));
+    appendTies(league, [{ phase: phaseNames.semifinals, pairs: format.semifinals.map(([[groupA, rankA], [groupB, rankB]]) =>
+      [eligible[groupA][rankA], eligible[groupB][rankB]]) }]);
+  } else if (round.leg === 2 && isFinished(round)) {
+    const { winners } = decideTies(league, round, seed, restore);
+    if (round.phase === phaseNames.semifinals) {
+      const ranks = phases.playoffSeeds!;
+      appendTies(league, [{ phase: phaseNames.final, pairs: format.finals.map(([a, b]) =>
+        ranks[winners[a]] <= ranks[winners[b]] ? [winners[a], winners[b]] : [winners[b], winners[a]]) }]);
+    } else phases.promoted = [...phases.promoted!, ...winners];
+  }
+  if (phases.promoted) league.standings = league.standings.map((row) => ({ ...row, qualified: phases.promoted!.includes(row.teamId) }));
+  return league;
+}
+
 /** Transição de fase acionada depois da rodada, inclusive ao reconstruir o calendário de um save. */
 export function closeLeagueRound(previous: League, roundNumber: number, seed: number, restore = false): League {
   const round = previous.schedule[roundNumber - 1];
@@ -184,6 +263,7 @@ export function closeLeagueRound(previous: League, roundNumber: number, seed: nu
     { round: previous.standings.length ? round.matches : undefined }) };
   const phases = { ...previous.phases };
   const league = { ...previous, phases };
+  if (spanishPhase(league)) return closeSpanishRound(league, round, seed, restore);
   const { kind, groupRounds } = phases;
   const laterStages = serieCLeagueFormat(league)?.laterStages;
   if (roundNumber <= groupRounds || kind === 'BR-D') league.standings = phaseRanking(league, seed, round);

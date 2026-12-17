@@ -1,10 +1,11 @@
 import { allCups, competitionTeams, cupDay, cupGuests } from './cup';
 import type { Match, Player } from '../models';
-import { minutesPlayed } from '../league/season';
-import { leagueComplete } from '../league/phases';
+import { getTopScorers, minutesPlayed } from '../league/season';
+import { leagueChampions, leagueComplete, promotedClubs, relegatedClubs, spanishPhase } from '../league/phases';
 import type { Career } from './career';
 import type { CalendarEdition, ClubSeasonRecord, PlayerSeasonRecord } from './types';
-import { activeTeams, worldLeagues } from './world';
+import { worldLeagues } from './world';
+import { spanishEditionLabel } from './leagueCatalog';
 
 export const seasonMatches = (career: Career): Match[] => [...worldLeagues(career).flatMap((league) => league.schedule), ...allCups(career).flatMap((cup) => cup.rounds)].flatMap((r) => r.matches).filter((m) => m.status === 'finished');
 export function recentClubMatches(career: Career): Match[] {
@@ -15,11 +16,18 @@ export function recentClubMatches(career: Career): Match[] {
     .filter(({ match }) => match.status === 'finished' && (match.homeTeamId === career.selectedTeamId || match.awayTeamId === career.selectedTeamId))
     .sort((a, b) => a.order - b.order).slice(-5).map(({ match }) => match);
 }
-export function currentPlayerRecords(career: Career): PlayerSeasonRecord[] {
-  const teams = new Map(activeTeams(career).map((team) => [team.id, team]));
+type ArchiveScope = 'annual' | 'spain';
+const seasonLeagues = (career: Career, scope?: ArchiveScope) => worldLeagues(career)
+  .filter((league) => scope === undefined || !!spanishPhase(league) === (scope === 'spain'));
+const seasonCups = (career: Career, scope?: ArchiveScope) => scope === 'spain' ? [] : allCups(career);
+
+export function currentPlayerRecords(career: Career, scope?: ArchiveScope): PlayerSeasonRecord[] {
+  const divisions = seasonLeagues(career, scope);
+  const cups = seasonCups(career, scope);
+  const teams = new Map(divisions.flatMap((league) => league.teams).map((team) => [team.id, team]));
   const names = new Map([...teams.values()].flatMap((team) => team.squad).concat(career.freeAgents).map((p) => [p.id, p.name]));
-  const leagues = new Map(worldLeagues(career).flatMap((league) => league.teams.map((team) => [team.id, league] as const)));
-  const winners = new Set(worldLeagues(career).filter(leagueComplete).map((league) => league.standings[0]?.teamId));
+  const leagues = new Map(divisions.flatMap((league) => league.teams.map((team) => [team.id, league] as const)));
+  const winners = new Set(divisions.filter(leagueComplete).flatMap(leagueChampions));
   for (const transfer of career.systems.transfers) names.set(transfer.playerId, transfer.playerName);
   const records = new Map<string, PlayerSeasonRecord>();
   const get = (playerId: string, teamId: string): PlayerSeasonRecord => {
@@ -29,13 +37,14 @@ export function currentPlayerRecords(career: Career): PlayerSeasonRecord[] {
       const team = teams.get(teamId)!;
       const league = leagues.get(teamId)!;
       const titles = winners.has(teamId) ? [league.competitionId ? league.name : `Liga · Divisão ${team.division}`] : [];
-      titles.push(...allCups(career).filter((cup) => cup.championId === teamId).map((cup) => cup.name));
+      titles.push(...cups.filter((cup) => cup.championId === teamId).map((cup) => cup.name));
       record = { playerId, playerName: names.get(playerId) ?? 'Jogador transferido', teamId, teamName: team.name, leagueId: team.leagueId, season: career.season, division: team.division, appearances: 0, minutes: 0, goals: 0, titles };
       records.set(key, record);
     }
     return record;
   };
-  for (const match of seasonMatches(career)) {
+  for (const match of [...divisions.flatMap((league) => league.schedule), ...cups.flatMap((cup) => cup.rounds)]
+    .flatMap((round) => round.matches).filter(({ status }) => status === 'finished')) {
     for (const teamId of [match.homeTeamId, match.awayTeamId].filter((id) => teams.has(id))) {
       for (const [id, minutes] of minutesPlayed(match, teamId)) { const r = get(id, teamId); r.appearances++; r.minutes += minutes; }
     }
@@ -43,9 +52,12 @@ export function currentPlayerRecords(career: Career): PlayerSeasonRecord[] {
   }
   return [...records.values()];
 }
-export function archiveSeason(career: Career): Career {
-  if (career.systems.clubHistory.some((r) => r.season === career.season)) return career;
-  const matches = seasonMatches(career);
+export function archiveSeason(career: Career, scope?: ArchiveScope): Career {
+  const leagues = seasonLeagues(career, scope);
+  const leagueIds = new Set(leagues.map(({ id }) => id));
+  if (career.systems.clubHistory.some((r) => r.season === career.season && (!scope || leagueIds.has(r.leagueId ?? '')))) return career;
+  const matches = [...leagues.flatMap((league) => league.schedule), ...seasonCups(career, scope).flatMap((cup) => cup.rounds)]
+    .flatMap((round) => round.matches).filter(({ status }) => status === 'finished');
   const names = new Map(competitionTeams(career).map((team) => [team.id, team.name]));
   const biggestWins = new Map<string, { match: Match; margin: number }>();
   for (const match of matches) {
@@ -54,41 +66,54 @@ export function archiveSeason(career: Career): Career {
     const margin = Math.abs(match.score.home - match.score.away);
     if (margin > (biggestWins.get(id)?.margin ?? 0)) biggestWins.set(id, { match, margin });
   }
-  const clubs: ClubSeasonRecord[] = worldLeagues(career).flatMap((league) => league.standings.map((row) => {
+  const clubs: ClubSeasonRecord[] = leagues.flatMap((league) => league.standings.map((row) => {
     const team = league.teams.find((t) => t.id === row.teamId)!;
     const best = biggestWins.get(team.id)?.match;
     const name = (id: string) => names.get(id)!;
+    const phases = spanishPhase(league);
     return { teamId: team.id, teamName: team.name, leagueId: team.leagueId, season: career.season, division: team.division, position: row.position, points: row.points,
+      ...(phases ? { startYear: phases.year, group: phases.groups.length > 1 ? phases.groups.find((group) => group.teamIds.includes(team.id))?.id : undefined } : {}),
       goalsFor: row.goalsFor, goalsAgainst: row.goalsAgainst, leagueTitle: row.position === 1, cupTitle: career.systems.cup.championId === team.id,
       biggestWin: best ? `${name(best.homeTeamId)} ${best.score!.home}–${best.score!.away} ${name(best.awayTeamId)}` : 'Sem vitórias', biggestWinMargin: best ? Math.abs(best.score!.home - best.score!.away) : 0 };
   }));
-  const records = currentPlayerRecords(career);
-  const titleRounds = new Map(worldLeagues(career).map((league) => [league.id, league.phases?.kind === 'BR-B'
-    ? league.phases.groupRounds : league.schedule.length]));
+  const records = currentPlayerRecords(career, scope);
+  const titleRounds = new Map(leagues.map((league) => [league.id, league.phases?.kind === 'BR-B' || spanishPhase(league)
+    ? league.phases!.groupRounds : league.schedule.length]));
   const titles = records.flatMap((r) => r.titles.map((title) => ({ id: `title-${career.season}-${r.teamId}-${r.playerId}-${title}`, kind: 'title' as const, playerId: r.playerId, playerName: r.playerName, teamId: r.teamId, season: career.season, round: titleRounds.get(r.leagueId ?? '') ?? career.league.schedule.length, text: `${r.playerName} conquistou ${title} com ${r.teamName}.` })));
-  return { ...career, systems: { ...career.systems,
-    ...(career.settings ? { calendarHistory: [...(career.systems.calendarHistory ?? []), ...archiveCalendar(career)] } : {}),
+  const phase = scope === 'spain' && spanishPhase(career.league);
+  const own = phase && clubs.find(({ teamId }) => teamId === career.selectedTeamId);
+  const scorer = own && getTopScorers(career.league)[0];
+  const name = (id: string) => names.get(id)!;
+  const summary = own && { teamId: own.teamId, teamName: own.teamName, season: career.season, edition: spanishEditionLabel(phase.year),
+    division: own.division, position: own.position, points: own.points,
+    champion: name(clubs.find((club) => club.leagueId === own.leagueId && club.group === own.group && club.leagueTitle)!.teamId),
+    topScorer: scorer ? `${scorer.playerName} · ${scorer.goals} gols` : 'Sem gols',
+    promoted: promotedClubs(career.league).map(name), relegated: relegatedClubs(career.league).map(name) };
+  return { ...career, history: summary && career.systems.board.status === 'active' ? [...career.history, summary] : career.history, systems: { ...career.systems,
+    ...(career.settings ? { calendarHistory: [...(career.systems.calendarHistory ?? []), ...archiveCalendar(career, scope)] } : {}),
     milestones: [...career.systems.milestones, ...titles], playerHistory: [...career.systems.playerHistory, ...records], clubHistory: [...career.systems.clubHistory, ...clubs] } };
 }
 
-function archiveCalendar(career: Career): CalendarEdition[] {
+function archiveCalendar(career: Career, scope?: ArchiveScope): CalendarEdition[] {
   const scores = (matches: Match[]): CalendarEdition['rounds'][number]['scores'] => matches.flatMap((match) => {
     if (!match.score) return [];
     const result: CalendarEdition['rounds'][number]['scores'][number] = [match.homeTeamId, match.awayTeamId, match.score.home, match.score.away];
-    if (career.settings?.pyramidVersion && match.winnerTeamId) {
+    if ((career.settings?.pyramidVersion || career.settings?.spainYear) && match.winnerTeamId) {
       result.push(match.winnerTeamId);
       if (match.penalties) result.push(match.penalties.home, match.penalties.away);
     }
     return [result];
   });
   return [
-    ...worldLeagues(career).map((league) => ({ season: career.season, id: league.id, name: league.name, country: league.teams[0].countryId,
+    ...seasonLeagues(career, scope).map((league) => ({ season: career.season, id: league.id, name: league.name, country: league.teams[0].countryId,
+      startYear: spanishPhase(league)?.year,
       guaranteedTeamIds: league.phases?.guaranteed,
       rounds: league.schedule.map(({ day, round, matches, phase, leg }) => ({
         day: day!, round, title: phase ? `${phase}${matches.some((match) => match.id.includes('-playoff-')) && league.id === 'BR-D' ? ' e playoffs' : ''} · ${leg ? leg === 1 ? 'Ida' : 'Volta' : `Rodada ${round}`}` : `Rodada ${round}`,
         scores: scores(matches),
+        extraTime: matches.some((match) => match.extraTime) ? matches.flatMap((match, index) => match.extraTime ? [index] : []) : undefined,
       })) })),
-    ...allCups(career).filter((cup) => cup.championId).map((cup) => ({ season: career.season, id: cup.id, name: cup.name,
+    ...seasonCups(career, scope).filter((cup) => cup.championId).map((cup) => ({ season: career.season, id: cup.id, name: cup.name,
       country: cup.id.startsWith('continental-') ? undefined : 'BR' as const, guests: cupGuests(cup).map(({ id, name }) => ({ id, name })),
       rounds: cup.rounds.map((stage) => ({ day: cupDay(cup, stage), round: stage.round, title: stage.name, scores: scores(stage.matches) })) })),
   ];

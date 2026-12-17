@@ -4,12 +4,15 @@ import { addFinance, type Career } from './career';
 import { allCups } from './cup';
 import type { CoachBet, CoachFinanceEntry, CoachProfile, CoachStint } from './types';
 import { completedRounds, ownTeam, worldLeagues, worldTeams } from './world';
-import { leagueDefinition, seasonDays } from './leagueCatalog';
+import { careerDate, daysBetween, leagueDefinition, seasonDays, spanishReserveId } from './leagueCatalog';
+import { spanishPhase } from '../league/phases';
 
 export const minimumIntegrity = 15;
 export const coachSalaryExpense = 'Salário da comissão técnica';
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
-export const careerWeek = (career: Career) => career.settings ? Math.floor(((career.season - 1) * seasonDays + career.settings.day) / 7)
+export const careerWeek = (career: Career) => career.settings ? Math.floor((career.settings.spainYear
+  ? daysBetween(careerDate(career.settings, 1, 0), careerDate(career.settings, career.season, career.settings.day))
+  : (career.season - 1) * seasonDays + career.settings.day) / 7)
   : (career.season - 1) * career.league.schedule.length + completedRounds(career);
 export const coachSuspended = (career: Career) => coachOf(career).suspendedUntil > careerWeek(career);
 export const coachBetId = (season: number, matchId: string) => `${season}:${matchId}`;
@@ -140,7 +143,8 @@ export function jobRequirements(team: Team) {
 }
 
 export function openCoachVacancies(career: Career) {
-  return worldLeagues(career).flatMap((league) => league.standings.slice(-5).flatMap((row) => {
+  return worldLeagues(career).flatMap((league) => (spanishPhase(league)?.groups.length === 2
+    ? league.standings.filter(({ position }) => position > 15) : league.standings.slice(-5)).flatMap((row) => {
     const team = league.teams.find((club) => club.id === row.teamId);
     return team && team.id !== career.selectedTeamId ? [{ team, position: row.position }] : [];
   }));
@@ -150,7 +154,8 @@ export function coachJobs(career: Career): Team[] {
   const coach = coachOf(career);
   if (coach.integrity < minimumIntegrity || coachSuspended(career)) return [];
   const employed = career.systems.board.status === 'active';
-  if (employed && ownTeam(career).division > 0 && (completedRounds(career) < 4 || coach.reputation < 40)) return [];
+  if (employed && ownTeam(career).division > 0 && ownTeam(career).leagueId !== spanishReserveId
+    && (completedRounds(career) < 4 || coach.reputation < 40)) return [];
   const changed = career.systems.jobs.at(-1);
   const since = (job: NonNullable<typeof changed>) => career.settings && job.day !== undefined ? (career.settings.day - job.day) / 7 : completedRounds(career) - job.round;
   if (employed && changed?.season === career.season && since(changed) < 4) return [];
@@ -166,7 +171,8 @@ export function coachJobs(career: Career): Team[] {
       && (coach.integrity >= criteria.integrity && coach.reputation + experience >= criteria.reputation
         || !employed && (career.settings ? team.reputation <= recoveryReputation : team.division === lowestDivision && team.reputation < 55 && coach.integrity >= criteria.integrity))
       && (coach.integrity >= 30 || (career.settings ? team.reputation <= recoveryReputation : team.division === lowestDivision && team.reputation < 60))
-      && (!employed || row.position >= Math.ceil(league.teams.length * .6) || team.reputation >= ownTeam(career).reputation + 5);
+      && (!employed || row.position >= Math.ceil(league.teams.length / (spanishPhase(league)?.groups.length ?? 1) * .6)
+        || team.reputation >= ownTeam(career).reputation + 5);
   })).sort((a, b) => employed ? b.reputation - a.reputation || a.id.localeCompare(b.id) : a.reputation - b.reputation || a.id.localeCompare(b.id));
   const foreign = career.settings && candidates.find((team) => team.countryId !== ownTeam(career).countryId);
   return foreign && !candidates.slice(0, 3).includes(foreign) ? [...candidates.slice(0, 2), foreign] : candidates.slice(0, 3);

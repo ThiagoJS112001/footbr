@@ -7,7 +7,7 @@ import { ownTeam, requireManagedClub, worldLeagues } from './world';
 import { allCups } from './cup';
 import { recentClubMatches } from './history';
 import type { SponsorAwardKind } from './awardTypes';
-import { leagueDefinition, regionalLeagueId } from './leagueCatalog';
+import { leagueDefinition, regionalLeagueId, spanishReserveId } from './leagueCatalog';
 import { isLocalClub, lowerDivisionEconomy } from './brazil';
 import { financialRounds } from '../league/phases';
 
@@ -25,7 +25,7 @@ const awardTerms: Record<SponsorId, { kind: SponsorAwardKind; rate: number }[]> 
 };
 
 const baseWeekly = (team: Team) => (careerConfig.sponsorBase + team.reputation * careerConfig.sponsorPerReputation)
-  * (team.leagueId === regionalLeagueId ? lowerDivisionEconomy.regionalSponsor : leagueDefinition(team.leagueId)?.sponsor ?? 1);
+  * (team.leagueId === regionalLeagueId ? lowerDivisionEconomy.regionalSponsor : team.leagueId === spanishReserveId ? .20 : leagueDefinition(team.leagueId)?.sponsor ?? 1);
 export const signedSponsor = (career: Career, teamId: string) =>
   career.systems.sponsors?.find((contract) => contract.teamId === teamId && contract.end >= career.season);
 export const activeSponsor = (career: Career, teamId: string) => {
@@ -37,7 +37,7 @@ export const seasonSponsorMessage = 'Assine um contrato de patroc√≠nio em Finan√
 
 export function needsSeasonSponsor(career: Career): boolean {
   const id = career.selectedTeamId;
-  return !!id && career.league.id !== regionalLeagueId && career.systems.board.status === 'active' && !signedSponsor(career, id)
+  return !!id && career.league.id !== regionalLeagueId && career.league.id !== spanishReserveId && career.systems.board.status === 'active' && !signedSponsor(career, id)
     && recentClubMatches(career).length === 0;
 }
 
@@ -47,7 +47,7 @@ export function sponsorshipOffers(career: Career, team: Team): SponsorContract[]
     + Number(previous.cupTitle) * .05 + (previous.position <= 5 ? .035 : previous.position >= 16 ? -.055 : 0) : 0;
   const budgetFactor = team.budget < 0 ? .91 : 1;
   const league = worldLeagues(career).find((league) => league.teams.some((club) => club.id === team.id));
-  const weeks = isLocalClub(team) ? lowerDivisionEconomy.operatingWeeks : financialRounds(league ?? career.league);
+  const weeks = isLocalClub(team) ? lowerDivisionEconomy.operatingWeeks : team.leagueId === spanishReserveId ? 26 : financialRounds(league ?? career.league);
   const base = baseWeekly(team) * weeks * (1.04 - (Math.max(1, team.division) - 1) * .035) * (1 + progress) * budgetFactor;
   const target = 1 + (league?.teams.filter((club) => club.reputation > team.reputation).length ?? 0);
   return (Object.keys(sponsorBrands) as SponsorId[]).map((sponsorId) => {
@@ -62,7 +62,7 @@ export const sponsorWeekly = (career: Career, team: Team, round?: number): numbe
   const contract = activeSponsor(career, team.id);
   if (!contract) return baseWeekly(team);
   const league = worldLeagues(career).find((league) => league.id === team.leagueId);
-  const rounds = isLocalClub(team) ? lowerDivisionEconomy.operatingWeeks
+  const rounds = isLocalClub(team) ? lowerDivisionEconomy.operatingWeeks : team.leagueId === spanishReserveId ? 26
     : career.settings ? league && financialRounds(league) : career.league.schedule.length;
   const weekly = contract.annual / (rounds ?? 38);
   return round ? Math.round(weekly * round) - Math.round(weekly * (round - 1)) : Math.round(weekly);

@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { Brand } from '../components/Brand';
 import styles from '../App.module.css';
 import { clubProfile, profileInfo } from '../../engine/models/personality';
-import { countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
+import { countryOf, playableLeagueCatalog } from '../../engine/career/leagueCatalog';
 import { worldLeagues } from '../../engine/career/world';
 import { editionLabel } from '../../data/editionCatalog';
 
@@ -25,7 +25,7 @@ export function ClubSelection({ league: primary }: { league: League }) {
   const additionalLeagues = useGameStore((state) => state.additionalLeagues);
   const settings = useGameStore((state) => state.settings);
   const divisions = otherLeague ? worldLeagues({ league: primary, otherLeague, extraLeague: extra, additionalLeagues, settings }) : [primary];
-  divisions.sort((a, b) => settings ? leagueCatalog.findIndex((entry) => entry.id === a.id) - leagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
+  divisions.sort((a, b) => settings ? playableLeagueCatalog.findIndex((entry) => entry.id === a.id) - playableLeagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
   const league = divisions.find((item) => item.id === divisionId) ?? primary;
   const country = countryOf(league.teams[0].countryId);
   const selectTeam = useGameStore((state) => state.selectTeam);

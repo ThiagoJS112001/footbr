@@ -29,6 +29,41 @@ function accumulate(rows: Map<string, LeagueStanding>, matches: readonly Match[]
   for (const row of rows.values()) row.goalDifference = row.goalsFor - row.goalsAgainst;
 }
 
+function fairPlay(matches: readonly Match[]) {
+  const scores = new Map<string, number>();
+  for (const match of matches) {
+    const cautions = new Map<string, number>();
+    for (const event of match.events) {
+      if (event.type !== 'card') continue;
+      const previous = cautions.get(event.playerId) ?? 0;
+      if (event.card === 'yellow') cautions.set(event.playerId, previous + 1);
+      const penalty = event.card === 'yellow' ? 1 : previous >= 2 ? 0 : 3;
+      scores.set(event.teamId, (scores.get(event.teamId) ?? 0) + penalty);
+    }
+  }
+  return scores;
+}
+
+function tiedGoalDifference(miniTable: Map<string, LeagueStanding>, matches: readonly Match[]) {
+  const tied = new Map<number, LeagueStanding[]>();
+  for (const row of miniTable.values()) {
+    const rows = tied.get(row.points) ?? [];
+    rows.push(row);
+    tied.set(row.points, rows);
+  }
+  const difference = new Map<string, number>();
+  for (const rows of tied.values()) {
+    if (rows.length === 1 || tied.size === 1) {
+      for (const row of rows) difference.set(row.teamId, row.goalDifference);
+      continue;
+    }
+    const mini = new Map(rows.map(({ teamId }) => [teamId, emptyStanding(teamId)]));
+    accumulate(mini, matches);
+    for (const row of mini.values()) difference.set(row.teamId, row.goalDifference);
+  }
+  return difference;
+}
+
 interface StandingsOptions {
   mode?: TableTiebreak;
   round?: readonly Match[];
@@ -40,6 +75,7 @@ export function calculateStandings(league: League, seed: number, options: Standi
   const mode = options.mode ?? league.rules.tableTiebreak;
   const primaryOrder = (a: LeagueStanding, b: LeagueStanding) => {
     if (a.points !== b.points) return b.points - a.points;
+    if (mode === 'rfef') return 0;
     for (const key of tiebreaks) if (a[key] !== b[key]) return b[key] - a[key];
     return 0;
   };
@@ -58,6 +94,7 @@ export function calculateStandings(league: League, seed: number, options: Standi
   const sorted = [...rows.values()].sort(primaryOrder);
   const result: LeagueStanding[] = [];
   let cards: Map<string, { red: number; yellow: number }> | undefined;
+  let fairPlayScores: Map<string, number> | undefined;
   for (let start = 0; start < sorted.length;) {
     let end = start + 1;
     while (end < sorted.length && primaryOrder(sorted[start], sorted[end]) === 0) end++;
@@ -68,9 +105,10 @@ export function calculateStandings(league: League, seed: number, options: Standi
     }
     const group = sorted.slice(start, end);
     const miniTable = new Map(group.map((row) => [row.teamId, emptyStanding(row.teamId)]));
-    const compareHeadToHead = !mode || mode !== 'cards' && group.length === 2;
+    const compareHeadToHead = !mode || mode === 'rfef' || mode !== 'cards' && group.length === 2;
     if (compareHeadToHead) accumulate(miniTable, matches());
-    if (mode && options.cards !== false && !cards) {
+    if (mode === 'rfef' && options.cards !== false) fairPlayScores ??= fairPlay(matches());
+    if (mode && mode !== 'rfef' && options.cards !== false && !cards) {
       cards = new Map();
       for (const match of matches()) for (const event of match.events) {
         if (event.type !== 'card') continue;
@@ -79,9 +117,18 @@ export function calculateStandings(league: League, seed: number, options: Standi
         cards.set(event.teamId, count);
       }
     }
+    const completedMiniTable = mode === 'rfef' && [...miniTable.values()].every((row) => row.played === (group.length - 1) * 2);
+    const subgroupDifference = completedMiniTable && group.length > 2 ? tiedGoalDifference(miniTable, matches()) : undefined;
     group.sort((a, b) => {
       const h2hA = miniTable.get(a.teamId)!;
       const h2hB = miniTable.get(b.teamId)!;
+      if (mode === 'rfef') {
+        const goals = (row: LeagueStanding) => subgroupDifference?.get(row.teamId) ?? row.goalDifference;
+        return (completedMiniTable ? (group.length > 2 ? h2hB.points - h2hA.points : 0) || goals(h2hB) - goals(h2hA) : 0)
+          || tiebreaks.reduce((order, key) => order || b[key] - a[key], 0)
+          || (fairPlayScores?.get(a.teamId) ?? 0) - (fairPlayScores?.get(b.teamId) ?? 0)
+          || lotteryRank.get(a.teamId)! - lotteryRank.get(b.teamId)!;
+      }
       const headToHead = (mode === 'head-to-head-goals' ? 0 : h2hB.points - h2hA.points)
         || h2hB.goalDifference - h2hA.goalDifference || (!mode ? h2hB.goalsFor - h2hA.goalsFor : 0);
       return headToHead || (cards?.get(a.teamId)?.red ?? 0) - (cards?.get(b.teamId)?.red ?? 0)

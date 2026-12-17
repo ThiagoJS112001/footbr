@@ -5,17 +5,19 @@ import { createCareer } from './career';
 import type { Career } from './career';
 import { createSystems } from './bootstrap';
 import { arrangeDivisions, allWorldLeagues, worldLeagues } from './world';
-import { competitionYear, countryOf, currentPyramidVersion, defaultStartDate, leagueCatalog, leagueDay, leagueDefinition, leagueForSeason,
-  legacyLeagueCatalog, pyramidFirstYear, pyramidStartDate, regionalLeagueId } from './leagueCatalog';
-import type { LeagueDefinition, PyramidVersion } from './leagueCatalog';
+import { competitionYear, countryOf, currentPyramidVersion, defaultStartDate, isSpanishLeague, leagueCatalog, leagueDay, leagueDefinition, leagueForSeason,
+  legacyLeagueCatalog, playableLeagueCatalog, pyramidFirstYear, pyramidStartDate, regionalLeagueId, spanishLeagueDefinition, spanishLeagueIds,
+  spanishReserveId, spanishSeasonOffset, spanishStartDate } from './leagueCatalog';
+import type { CareerSettings, LeagueDefinition, PyramidVersion } from './leagueCatalog';
 import { importedTeam } from './imported';
 import { validateSimulation } from '../../data/catalog';
 import type { CatalogClub, CatalogSnapshot } from '../../data/catalog';
 import { editionCatalogErrors, editionDatabaseVersion } from '../../data/editionCatalog';
 import type { EditionManifest } from '../../data/editionCatalog';
 import { localClubEconomy, provisionalBrazilClub, provisionalGeography, qualifySerieD, regionalLeague } from './brazil';
-import { leagueComplete, promotedClubs, relegatedClubs, setupLeaguePhases } from '../league/phases';
+import { groupStandings, leagueComplete, promotedClubs, relegatedClubs, setupLeaguePhases, spanishPhase } from '../league/phases';
 import { pyramidDates } from './pyramidCalendar';
+import { initialSpanishReserves, spanishClub, spanishMembership, spanishReserves } from './spain';
 
 const clubNames = ['Horizonte', 'Estrela', 'União', 'Aurora', 'Atlético', 'Ferroviário', 'Esportivo', 'Marítimo', 'Esperança', 'Olimpo', 'Vale', 'Vitória', 'Pioneiro', 'Riviera'];
 
@@ -80,28 +82,36 @@ export function configuredRules(definition: LeagueDefinition, active: readonly s
 }
 
 export function configuredLeague(definition: LeagueDefinition, clubs: Team[], active: readonly string[], seed: number,
-  year?: number, version: PyramidVersion = currentPyramidVersion): League {
+  year?: number, version: PyramidVersion = currentPyramidVersion, spain?: { year: number; offset: number }): League {
   if (clubs.length !== definition.participants || new Set(clubs.map(({ id }) => id)).size !== clubs.length) {
     throw new Error(`${definition.name}: participantes inválidos.`);
   }
   const teams = clubs.map((team) => ({ ...team, countryId: definition.country, leagueId: definition.id, division: definition.division }));
   const league: League = { id: definition.id, competitionId: definition.id, name: definition.name, teams,
     schedule: [], standings: [], rules: configuredRules(definition, active) };
+  if (spain && isSpanishLeague(definition.id)) {
+    league.rules.promotionSpots = definition.promotionSpots ?? 0;
+    league.rules.relegationSpots = definition.relegationSpots ?? 0;
+  }
   if (year && version === 2 && definition.id === 'BR-A') league.rules.tableTiebreak = 'head-to-head-points';
   if (year && version === 2 && definition.id === 'BR-B') league.rules.tableTiebreak = 'head-to-head-goals';
   if (!active.includes(definition.id)) return league;
-  const prepared = year ? setupLeaguePhases(league, definition, year, version) : league;
+  const prepared = year || spain ? setupLeaguePhases(league, definition, year ?? spain!.year, version, spain) : league;
   if (!prepared.phases) prepared.schedule = competitionSchedule(definition, teams, year);
-  prepared.standings = calculateStandings(prepared, seed);
+  prepared.standings = spanishPhase(prepared)?.groups.length === 2
+    ? prepared.phases!.groups.flatMap((group) => groupStandings(prepared, group, seed)) : calculateStandings(prepared, seed);
   return prepared;
 }
 
-export function createInternationalCareer(seed: number, selected: readonly string[], catalog?: InternationalCatalog): Career {
+export function createInternationalCareer(seed: number, selected: readonly string[], catalog?: InternationalCatalog,
+  options: { legacySpain?: true } = {}): Career {
+  const expandedSpain = !options.legacySpain && selected.some(isSpanishLeague);
   const pyramid = !!catalog?.edition || selected.includes('BR-D');
-  const definitions = pyramid ? leagueCatalog : legacyLeagueCatalog;
+  const baseDefinitions = pyramid ? leagueCatalog : legacyLeagueCatalog;
+  const definitions = expandedSpain ? [...baseDefinitions, ...playableLeagueCatalog.filter(({ id }) => id === 'ESP-2' || id === 'ESP-3')] : baseDefinitions;
   const year = pyramid ? pyramidFirstYear : undefined;
-  const activeLeagueIds = definitions.filter((league) => selected.includes(league.id)).map(({ id }) => id);
-  if (!activeLeagueIds.length || activeLeagueIds.length !== new Set(selected).size) throw new Error('Selecione pelo menos uma liga válida.');
+  if (!selected.length || selected.some((id) => !definitions.some((league) => league.id === id))) throw new Error('Selecione pelo menos uma liga válida.');
+  const activeLeagueIds = definitions.filter((league) => selected.includes(league.id) || expandedSpain && isSpanishLeague(league.id)).map(({ id }) => id);
   const edition = catalog?.edition;
   if (edition) {
     const errors = editionCatalogErrors(catalog);
@@ -111,19 +121,35 @@ export function createInternationalCareer(seed: number, selected: readonly strin
   const base = createCareer(initialSeed, true);
   const domestic = worldLeagues(base);
   const catalogLeagues = catalog && indexCatalog(catalog, year);
+  const settings: CareerSettings = { activeLeagueIds, startDate: expandedSpain
+    ? activeLeagueIds.every(isSpanishLeague) ? spanishStartDate : pyramidStartDate : pyramid ? pyramidStartDate : defaultStartDate,
+    databaseVersion: edition ? editionDatabaseVersion : 1, day: 0,
+    ...(pyramid ? { pyramidVersion: currentPyramidVersion } : {}), ...(expandedSpain ? { spainYear: pyramidFirstYear } : {}) };
+  const spain = expandedSpain ? { year: settings.spainYear!, offset: spanishSeasonOffset(settings, 1) } : undefined;
+  const spanishTeams = new Map<string, Team[]>();
   const leagues = definitions.map((entryDefinition, index) => {
-    const definition = leagueForSeason(entryDefinition, year);
+    const definition = (spain && spanishLeagueDefinition(entryDefinition.id, spain.year)) || leagueForSeason(entryDefinition, year);
     const oldDomestic = domestic.find((league) => league.teams[0].division === definition.division)?.teams ?? [];
     const baseTeams = definition.country === 'BR' ? Array.from({ length: definition.participants }, (_, slot) => {
       const existing = oldDomestic[slot];
       if (existing) return pyramid ? provisionalGeography(existing, slot + definition.division * 7) : existing;
       return provisionalBrazilClub(`club-${definition.id}-${slot + 1}`, slot, (initialSeed ^ definition.division * 65537) >>> 0, definition.strength - 8);
-    }) : foreignClubs(definition, initialSeed, index);
+    }) : spain && definition.division > 1 && definition.country === 'ESP'
+      ? Array.from({ length: definition.participants }, (_, slot) => {
+        const parents = definition.division === 2 ? spanishTeams.get('ESP-1')! : [...spanishTeams.get('ESP-1')!.slice(2), ...spanishTeams.get('ESP-2')!.slice(2)];
+        const parent = definition.division === 2 ? (slot < 2 ? parents[slot] : undefined)
+          : slot < 4 ? parents[[0, 1, 18, 19][slot]] : undefined;
+        return spanishClub(`club-${definition.id}-${slot + 1}`, slot, definition.division, initialSeed, parent);
+      }) : foreignClubs(definition, initialSeed, index);
     const entry = catalogLeagues?.get(definition.id);
     const teams = catalog && entry ? baseTeams.map((team, slot) => entry.clubs[slot]
       ? importedTeam(entry.clubs[slot], team, catalog, initialSeed, catalog.simulation, entry.year, edition?.referenceDate) : team) : baseTeams;
-    return configuredLeague(definition, definition.id === 'BR-D' ? teams.map(localClubEconomy) : teams, activeLeagueIds, seed, year);
+    const adjusted = spain && definition.id === 'ESP-1' ? teams.map((team, slot) => spanishClub(team.id, slot, 1, initialSeed, undefined, team)) : teams;
+    if (spain && isSpanishLeague(definition.id)) spanishTeams.set(definition.id, adjusted);
+    return configuredLeague(definition, definition.id === 'BR-D' ? adjusted.map(localClubEconomy) : adjusted, activeLeagueIds, seed, year, undefined, spain);
   });
+  if (spain) leagues.push(spanishReserves(Array.from({ length: initialSpanishReserves }, (_, slot) =>
+    spanishClub(`club-${spanishReserveId}-${slot + 1}`, slot, 4, initialSeed))));
   if (pyramid) {
     const regional = catalogLeagues?.get(regionalLeagueId);
     const reserves = Array.from({ length: regional?.clubs.length ?? 54 }, (_, slot) => {
@@ -135,17 +161,18 @@ export function createInternationalCareer(seed: number, selected: readonly strin
     leagues.push(regionalLeague(reserves));
   }
   const career: Career = { ...base, ...arrangeDivisions(leagues, leagues.find((league) => activeLeagueIds.includes(league.id))!), seed,
-    settings: { activeLeagueIds, startDate: pyramid ? pyramidStartDate : defaultStartDate,
-      databaseVersion: edition ? editionDatabaseVersion : 1, day: 0, ...(pyramid ? { pyramidVersion: currentPyramidVersion } : {}) } };
+    settings };
   if (edition && catalog) {
     career.freeAgents = [];
     career.source = {
       id: catalog.id, snapshotId: catalog.id, createdAt: catalog.createdAt,
       providers: [...new Set(catalog.leagues.flatMap(({ clubs }) => clubs.map(({ provider }) => provider)))],
-      seasons: leagues.filter((league) => league.id !== regionalLeagueId).map((league) => ({
-        leagueId: league.id, name: league.name, year: catalogLeagues!.get(league.id)!.year, division: league.teams[0].division,
+      seasons: leagues.filter((league) => catalogLeagues!.has(league.id) && league.id !== regionalLeagueId).map((league) => ({
+        leagueId: league.id, name: leagueDefinition(league.id)!.name, year: catalogLeagues!.get(league.id)!.year, division: league.teams[0].division,
       })),
-      simulation: { ...catalog.simulation }, importedClubs: edition.clubCount, fictionalClubs: 0, edition: structuredClone(edition),
+      simulation: { ...catalog.simulation }, importedClubs: edition.clubCount, fictionalClubs: expandedSpain ? leagues
+        .filter(({ id }) => id === 'ESP-2' || id === 'ESP-3' || id === spanishReserveId).reduce((sum, league) => sum + league.teams.length, 0) : 0,
+      edition: structuredClone(edition),
     };
   }
   return { ...career, systems: createSystems(career) };
@@ -155,7 +182,9 @@ export function renewConfiguredLeagues(career: Career, clubs: Team[], seed: numb
   const settings = career.settings!;
   const year = competitionYear(settings, career.season + 1);
   const moved = new Map<string, string>();
-  const leagues = allWorldLeagues(career).filter(({ id }) => id !== regionalLeagueId);
+  const all = allWorldLeagues(career);
+  const spanish = (id: string) => settings.spainYear !== undefined && (isSpanishLeague(id) || id === spanishReserveId);
+  const leagues = all.filter(({ id }) => id !== regionalLeagueId && !spanish(id));
   const ids = new Set(clubs.map(({ id }) => id));
   const originalIds = allWorldLeagues(career).flatMap(({ teams }) => teams.map(({ id }) => id));
   if (ids.size !== clubs.length || originalIds.length !== ids.size || new Set(originalIds).size !== ids.size
@@ -205,9 +234,35 @@ export function renewConfiguredLeagues(career: Career, clubs: Team[], seed: numb
     return configuredLeague(definition, members, settings.activeLeagueIds, seed, year, settings.pyramidVersion);
   });
   if (year) renewed.push(regionalLeague(clubs.filter((team) => membership(team) === regionalLeagueId)));
+  if (settings.spainYear !== undefined) {
+    if (settings.startDate === spanishStartDate) renewed.push(...renewSpanishLeagues(career, clubs, settings.spainYear + 1, career.season + 1));
+    else {
+      const shift = spanishSeasonOffset(settings, career.season + 1) - spanishSeasonOffset(settings, career.season);
+      const teams = new Map(clubs.map((club) => [club.id, club]));
+      renewed.push(...all.filter(({ id }) => spanish(id)).map((league) => ({ ...league,
+        teams: league.teams.map(({ id }) => teams.get(id)!),
+        schedule: league.schedule.map((round) => ({ ...round, day: round.day! + shift })),
+        phases: league.phases && { ...league.phases, dates: league.phases.dates?.map((day) => day + shift) },
+      })));
+    }
+  }
   const renewedIds = new Set(renewed.flatMap(({ teams }) => teams.map(({ id }) => id)));
   if (renewedIds.size !== ids.size || renewed.reduce((count, league) => count + league.teams.length, 0) !== ids.size) {
     throw new Error('Divisões inconsistentes após a virada de temporada.');
   }
   return renewed;
+}
+
+export function renewSpanishLeagues(career: Career, teams: Team[], year: number, season: number): League[] {
+  const settings = career.settings!;
+  const seed = (career.seed ^ Math.imul(year - pyramidFirstYear, 0x9e3779b9)) >>> 0;
+  const tier = spanishMembership(allWorldLeagues(career), teams, year, seed);
+  const spain = { year, offset: spanishSeasonOffset(settings, season, year) };
+  return [...spanishLeagueIds.map((id, index) => configuredLeague(spanishLeagueDefinition(id, year)!,
+    teams.filter((team) => tier.get(team.id) === index + 1).map(resetSpanishDiscipline), settings.activeLeagueIds, seed, undefined, undefined, spain)),
+  spanishReserves(teams.filter((team) => tier.get(team.id) === 4).map(resetSpanishDiscipline))];
+}
+
+function resetSpanishDiscipline(team: Team): Team {
+  return { ...team, squad: team.squad.map((player) => ({ ...player, discipline: { yellowCards: 0, suspendedMatches: 0 } })) };
 }

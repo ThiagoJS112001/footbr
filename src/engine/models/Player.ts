@@ -42,6 +42,7 @@ export interface PlayerDiscipline {
 }
 
 export interface Player {
+  lastDevelopmentYear?: number;
   trait?: PlayerTrait;
   academyClubId?: string;
   identity?: ImportedIdentity<PlayerFacts>;

@@ -6,7 +6,7 @@ import type { Career } from './career';
 import { allCups, cupDay } from './cup';
 import { worldLeagues } from './world';
 
-export interface RoundScore extends Pick<Match, 'id' | 'homeTeamId' | 'awayTeamId' | 'kickoffMinute' | 'status' | 'score' | 'events' | 'penalties' | 'forfeitTeamIds' | 'winnerTeamId'> {
+export interface RoundScore extends Pick<Match, 'id' | 'homeTeamId' | 'awayTeamId' | 'kickoffMinute' | 'status' | 'score' | 'events' | 'penalties' | 'extraTime' | 'forfeitTeamIds' | 'winnerTeamId'> {
   minute: number;
   kickoff: number;
 }
@@ -22,12 +22,12 @@ export function liveRoundScores(session: RoundSession): RoundScore[] {
   const forfeits = new Map(session.forfeits.map((match) => [match.id, match]));
   return session.fixtures.map((fixture) => {
     const kickoff = session.kickoffs[fixture.id];
-    if (fixture.status === 'finished') return { ...fixture, kickoff, minute: simulationConfig.minutes };
+    if (fixture.status === 'finished') return { ...fixture, kickoff, minute: fixture.extraTime ? 120 : simulationConfig.minutes };
     if (session.clock < kickoff) return scheduled(fixture, kickoff);
     const game = games.get(fixture.id);
     if (!game) return { ...forfeits.get(fixture.id)!, kickoff, minute: 0 };
     return { ...scheduled(fixture, kickoff), minute: game.minute, status: game.minute >= game.config.minutes ? 'finished' : 'in-progress',
-      score: { home: game.home.goals, away: game.away.goals }, events: game.events };
+      score: { home: game.home.goals, away: game.away.goals }, events: game.events, extraTime: game.config.minutes === 120 ? true : undefined };
   });
 }
 
@@ -37,8 +37,9 @@ export function recordedRoundScores(matches: readonly Match[], clock = Infinity,
   return matches.map((match) => {
     const kickoff = kickoffs[match.id];
     if (match.status === 'scheduled' || clock < kickoff) return scheduled(match, kickoff);
-    const minute = Math.min(clock - kickoff, simulationConfig.minutes);
-    if (match.forfeitTeamIds?.length || minute >= simulationConfig.minutes) return { ...match, kickoff, minute };
+    const duration = match.extraTime ? 120 : simulationConfig.minutes;
+    const minute = Math.min(clock - kickoff, duration);
+    if (match.forfeitTeamIds?.length || minute >= duration) return { ...match, kickoff, minute };
     const events = match.events.filter((event) => event.minute <= minute);
     const score = { home: 0, away: 0 };
     for (const event of events) if (event.type === 'goal') score[event.teamId === match.homeTeamId ? 'home' : 'away']++;

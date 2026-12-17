@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { countries, leagueDefinition } from '../../engine/career/leagueCatalog';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { countries, leagueDefinition, spanishEditionLabel } from '../../engine/career/leagueCatalog';
 import type { Career } from '../../engine/career/career';
 import { awardLabels } from '../../engine/career/awardTypes';
 import type { AwardCampaign, AwardSelection, CompetitionAwards } from '../../engine/career/awardTypes';
@@ -54,11 +54,14 @@ function Selection({ title, selection, inspect }: { title: string; selection: Aw
 }
 
 function Edition({ edition, inspect, showSelection }: { edition: CompetitionAwards; inspect: (player: AwardCampaign) => void; showSelection: () => void }) {
-  return <Panel title={edition.name} icon="cup" className={awards.panel}
+  return <Panel title={edition.startYear ? `${edition.name} · ${spanishEditionLabel(edition.startYear)}` : edition.name} icon="cup" className={awards.panel}
     action={edition.selection && <button className={styles.textButton} onClick={showSelection}>Ver seleção <Icon name="arrow" size={16} /></button>}>
     <div className={awards.collective}>
-      <div><span>Campeão</span><strong className={awards.gold}>{edition.champion.teamName}</strong></div>
-      <div><span>Vice-campeão</span><strong>{edition.runnerUp.teamName}</strong></div>
+      {(edition.groupResults ?? [{ group: '', champion: edition.champion, runnerUp: edition.runnerUp }]).map(({ group, champion, runnerUp }) =>
+        <Fragment key={group}>
+          <div><span>Campeão{group && ` · ${group}`}</span><strong className={awards.gold}>{champion.teamName}</strong></div>
+          <div><span>Vice-campeão{group && ` · ${group}`}</span><strong>{runnerUp.teamName}</strong></div>
+        </Fragment>)}
       {!!edition.promoted.length && <div><span>Promovidos</span><strong>{edition.promoted.map((club) => club.teamName).join(' · ')}</strong></div>}
       {!!edition.relegated.length && <div><span>Rebaixados</span><strong>{edition.relegated.map((club) => club.teamName).join(' · ')}</strong></div>}
     </div>
@@ -97,7 +100,8 @@ export function AwardArchive({ career, ceremony = false }: { career: Career; cer
   const coachedClubs = new Set(closing?.coachedClubs ?? (career.selectedTeamId ? [career.selectedTeamId] : []));
   const highlights = editions.flatMap((edition) => [
     ...(edition.coach?.user ? [{ label: awardLabels.coach, detail: edition.coach.name }] : []),
-    ...(coachedClubs.has(edition.champion.teamId) ? [{ label: 'Campeão', detail: edition.champion.teamName }] : []),
+    ...(edition.groupResults?.map(({ champion }) => champion) ?? [edition.champion])
+      .filter((club) => coachedClubs.has(club.teamId)).map(({ teamName }) => ({ label: 'Campeão', detail: teamName })),
     ...edition.promoted.filter((club) => coachedClubs.has(club.teamId)).map((club) => ({ label: 'Acesso', detail: club.teamName })),
     ...edition.players.filter(({ winner }) => coachedClubs.has(winner.teamId)).map(({ kind, winner }) => ({ label: awardLabels[kind], detail: winner.playerName })),
     ...(edition.selection?.players ?? []).filter((winner) => coachedClubs.has(winner.teamId)).map((winner) => ({ label: awardLabels.selection, detail: winner.playerName })),

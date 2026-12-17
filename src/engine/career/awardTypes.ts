@@ -37,6 +37,8 @@ export interface CoachAward extends AwardClub {
 }
 export interface CompetitionAwards {
   id: string; season: number; name: string; kind: AwardCompetition; division?: number;
+  startYear?: number;
+  groupResults?: { group: string; champion: AwardClub; runnerUp: AwardClub }[];
   champion: AwardClub; runnerUp: AwardClub; promoted: AwardClub[]; relegated: AwardClub[];
   players: { kind: Exclude<PlayerAwardKind, 'selection'>; winner: AwardCampaign }[];
   selection: AwardSelection | null; coach: CoachAward | null;

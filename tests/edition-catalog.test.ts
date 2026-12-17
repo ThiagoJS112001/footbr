@@ -37,7 +37,7 @@ it('carrega o catálogo empacotado e as imagens locais sem chamar API', async ()
   vi.stubGlobal('fetch', request);
   const catalog = await loadFootbr2027();
   expect(editionCatalogErrors(catalog, assetExists)).toEqual([]);
-  const career = createInternationalCareer(42, ids, catalog);
+  const career = createInternationalCareer(42, ids, catalog, { legacySpain: true });
   expect(career.source?.edition).toMatchObject({ status: 'provisional', clubCount: 302, playerCount: 7550 });
   expect(career.settings).toMatchObject({ startDate: pyramidStartDate, databaseVersion: editionDatabaseVersion, day: 0 });
   expect(allWorldLeagues(career).filter(({ id }) => id !== regionalLeagueId).map(({ id, teams }) => [id, teams.length]))
@@ -156,7 +156,7 @@ it('negocia com clube estrangeiro, muda de país e preserva o catálogo e a orig
 
 it('preserva cinco temporadas internacionais e a leitura v3 anterior', async () => {
   const catalog = await loadFootbr2027();
-  let career = managed(createInternationalCareer(2026, ids, catalog));
+  let career = managed(createInternationalCareer(2026, ids, catalog, { legacySpain: true }));
   const young = worldTeams(career).flatMap((club) => club.squad).find(({ age }) => age === 18)!;
   for (let season = 1; season <= 5; season++) {
     career = advanceCalendar(career, seasonDays - 1, true);

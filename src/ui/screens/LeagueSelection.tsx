@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { countries, editionFixtureCount, leagueCatalog } from '../../engine/career/leagueCatalog';
+import { countries, editionFixtureCount, isSpanishLeague, playableLeagueCatalog, spanishLeagueIds } from '../../engine/career/leagueCatalog';
 import { Brand } from '../components/Brand';
 import { Icon } from '../components/Icon';
 import { useGameStore } from '../store/gameStore';
@@ -8,8 +8,8 @@ import css from './LeagueSelection.module.css';
 import { editionLabel } from '../../data/editionCatalog';
 import { footbr2027 } from '../../data/editions/footbr-2027';
 
-const allIds = footbr2027?.competitions ?? [];
-const available = leagueCatalog.filter(({ id }) => allIds.includes(id));
+const allIds = footbr2027 ? [...footbr2027.competitions, ...spanishLeagueIds.slice(1)] : [];
+const available = playableLeagueCatalog.filter(({ id }) => allIds.includes(id));
 
 export function LeagueSelection() {
   const { startEditionGame, navigate, error, isAdvancing } = useGameStore();
@@ -30,10 +30,11 @@ export function LeagueSelection() {
     <form onSubmit={(event) => { event.preventDefault(); if (selected.length) void startEditionGame(selected); }}>
       <div className={css.grid}>{Object.entries(countries).map(([id, country]) => <fieldset key={id} className={css.country}>
         <legend><span aria-hidden="true">{country.flag}</span> {country.name}</legend>
-        {available.filter((league) => league.country === id).map((league) => <label className={css.league} key={league.id}>
+        {available.filter((league) => league.country === id && (id !== 'ESP' || league.id === 'ESP-1')).map((league) => <label className={css.league} key={league.id}>
           <input type="checkbox" disabled={isAdvancing} checked={selected.includes(league.id)} onChange={(event) => setSelected(event.target.checked
-            ? [...selected, league.id] : selected.filter((value) => value !== league.id))} />
-          <span><strong>{league.country === 'BR' ? `Brasileirão ${league.name}` : league.name}</strong><small>{league.participants} clubes · {league.id === 'BR-D' ? 'Grupos e mata-mata' : league.id === 'BR-C' ? 'Turno único e quadrangulares' : league.id === 'BR-B' && selected.includes('BR-A') ? 'Pontos corridos e playoffs' : league.legs === 1 ? 'Turno único' : 'Ida e volta'}</small></span>
+            ? [...selected, ...(id === 'ESP' ? spanishLeagueIds : [league.id])] : selected.filter((value) => id === 'ESP' ? !isSpanishLeague(value) : value !== league.id))} />
+          {id === 'ESP' ? <span><strong>LaLiga, Segunda División e Primera Federación</strong><small>82 clubes · Três divisões integradas</small></span>
+            : <span><strong>{league.country === 'BR' ? `Brasileirão ${league.name}` : league.name}</strong><small>{league.participants} clubes · {league.id === 'BR-D' ? 'Grupos e mata-mata' : league.id === 'BR-C' ? 'Turno único e quadrangulares' : league.id === 'BR-B' && selected.includes('BR-A') ? 'Pontos corridos e playoffs' : league.legs === 1 ? 'Turno único' : 'Ida e volta'}</small></span>}
         </label>)}
       </fieldset>)}</div>
       {error && <p role="alert" className={styles.error}>{error}</p>}

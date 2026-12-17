@@ -52,7 +52,7 @@ export interface LeagueGroup {
 }
 
 export interface LeaguePhases {
-  kind: 'BR-B' | 'BR-C-2027' | 'BR-C-grupos' | 'BR-D';
+  kind: 'BR-B' | 'BR-C-2027' | 'BR-C-grupos' | 'BR-D' | 'ESP-1' | 'ESP-2' | 'ESP-3';
   year: number;
   groups: LeagueGroup[];
   groupRounds: number;
@@ -62,4 +62,8 @@ export interface LeaguePhases {
   promoted?: string[];
   relegated?: string[];
   guaranteed?: string[];
+  dates?: number[];
+  ineligible?: string[];
+  administrative?: string[];
+  playoffSeeds?: Record<string, number>;
 }

@@ -118,7 +118,7 @@ describe('carreiras com ligas internacionais', () => {
   });
 
   it('conclui cinco temporadas com as dez ligas, mantendo campeões, acessos, copas e arquivos', () => {
-    let career = managed(createInternationalCareer(2026, leagueIds));
+    let career = managed(createInternationalCareer(2026, leagueIds, undefined, { legacySpain: true }));
     const original = worldTeams(career).flatMap((team) => team.squad).find((player) => player.age >= 35)!;
     const youth = worldTeams(career).flatMap((team) => team.squad).find((player) => player.age === 18)!;
     const english = worldLeagues(career).find((league) => league.id === 'ENG-1')!;

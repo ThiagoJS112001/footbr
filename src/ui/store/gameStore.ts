@@ -9,7 +9,7 @@ import type { RoundSession } from '../../engine/league/season';
 import { changeMatchFormation, changeMatchMarking, changeMatchStyle, moveMatchPlayer, substitutePlayer } from '../../engine/simulation/simulateMatch';
 import type { League, Tactic } from '../../engine/models';
 import type { Formation, MarkingIntensity, PlayingStyle } from '../../engine/models/Tactic';
-import { buyPlayer, createCareer, nextSeason, seasonSeed, sellPlayer } from '../../engine/career/career';
+import { buyPlayer, createCareer, leagueSeed, nextSeason, seasonSeed, sellPlayer } from '../../engine/career/career';
 import { negotiateRenewal } from '../../engine/career/renewals';
 import { finePlayer } from '../../engine/career/discipline';
 import type { CoachBet, RenewalTerms, SponsorId } from '../../engine/career/types';
@@ -36,7 +36,6 @@ import { completeSeasonAwards } from '../../engine/career/awards';
 import { createInternationalCareer } from '../../engine/career/international';
 import { advanceCalendar } from '../../engine/career/internationalCalendar';
 import { coachSuspended } from '../../engine/career/coach';
-import { seasonDays } from '../../engine/career/leagueCatalog';
 import { loadFootbr2027 } from '../../data/editions/footbr-2027';
 
 export type GameScreen = 'dashboard' | 'squad' | 'lineup' | 'match' | 'standings' | 'calendar' | 'market' | 'finances' | 'history' | 'cup' | 'academy' | 'board' | 'compare' | 'coach' | 'awards';
@@ -135,19 +134,19 @@ function replay(data: SaveData): RoundSession | null {
   const cup = competition === 'league' ? undefined : managedCup(c, competition);
   const version = data.progress.engineVersion ?? (worldTeams(c).every((t) => t.squad.every((p) => p.trait === undefined)) ? 1 : 2);
   const config = version === 1 ? { ...simulationConfig, personality: false } : version === 2 ? { ...simulationConfig, legacyPositions: true as const } : simulationConfig;
-  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : seasonSeed(c),
+  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : leagueSeed(c, c.league),
     { ...(c.lineup ? { [c.selectedTeamId!]: c.lineup } : {}), ...data.progress.lineups }, config,
     c.settings || data.progress.compactRivals ? c.selectedTeamId! : undefined);
   const fixture = live.fixtures.find((match) => match.homeTeamId === c.selectedTeamId || match.awayTeamId === c.selectedTeamId);
   const kickoff = fixture ? live.kickoffs[fixture.id] : live.clock;
   const clock = data.progress.clock ?? kickoff + data.progress.minute;
-  if (clock < kickoff || clock > roundEndClock(live)) throw new Error('Relógio da rodada inválido no save.');
+  if (clock < kickoff) throw new Error('Relógio da rodada inválido no save.');
   for (const command of data.progress.commands) {
     live = advanceRoundClock(live, kickoff + command.minute);
     live = applyCommand(live, c.selectedTeamId!, command);
   }
   live = advanceRoundClock(live, clock);
-  if (data.progress.clock !== undefined && (managedRoundMatch(live, c.selectedTeamId)?.minute ?? 0) !== data.progress.minute) {
+  if (live.clock !== clock || data.progress.clock !== undefined && (managedRoundMatch(live, c.selectedTeamId)?.minute ?? 0) !== data.progress.minute) {
     throw new Error('Minuto da partida incompatível com a rodada salva.');
   }
   return live;
@@ -213,7 +212,10 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
   };
   const commitCareer = (next: Career, competition: Competition, round: number, lastLeagueRound = get().lastRound) => {
     const pending = next.league.schedule.find((r) => r.matches.some((m) => m.status !== 'finished'));
-    set({ ...next, live: null, commands: [], currentRound: pending?.round ?? next.league.schedule.length, lastRound: competition === 'league' && round > 0 ? round : lastLeagueRound,
+    const previous = get().league;
+    const renewed = previous?.teams[0].countryId === 'ESP' && previous.phases?.year !== next.league.phases?.year;
+    set({ ...next, live: null, commands: [], currentRound: pending?.round ?? next.league.schedule.length,
+      lastRound: competition === 'league' && round > 0 ? round : renewed ? null : lastLeagueRound,
       lastCompetition: competition, lastCupRound: competition !== 'league' ? round : null, paused: true, isAdvancing: false, error: null });
     autoSave();
   };
@@ -451,8 +453,9 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         set({ isAdvancing: true });
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         if (get().league !== career.league || !get().isAdvancing) return;
-        const next = completeSeasonAwards(advanceCalendar(career, Math.min(seasonDays - 1, career.settings.day + 7)));
-        set({ ...next, isAdvancing: false, error: null });
+        const next = completeSeasonAwards(advanceCalendar(career, career.settings.day + 7));
+        const renewed = career.league.phases?.year !== next.league.phases?.year && career.league.teams[0].countryId === 'ESP';
+        set({ ...next, ...(renewed ? { lastRound: null, currentRound: next.league.schedule[0]?.round ?? 0 } : {}), isAdvancing: false, error: null });
         autoSave();
       } catch (error) { set({ isAdvancing: false }); fail(error); }
     },
@@ -463,7 +466,9 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         if (needsSeasonSponsor(c)) throw new Error(seasonSponsorMessage);
         if (c.settings) {
           c = repairLineup(advanceCalendar(c), c.lineup);
-          set({ ...c });
+          const previous = get().league!;
+          const renewed = previous.phases?.year !== c.league.phases?.year && previous.teams[0].countryId === 'ESP';
+          set({ ...c, ...(renewed ? { lastRound: null, currentRound: c.league.schedule[0]?.round ?? 0 } : {}) });
           if (seasonComplete(c) || c.systems.board.status === 'dismissed' || coachSuspended(c)) {
             set({ ...completeSeasonAwards(c), screen: seasonComplete(c) ? 'awards' : 'coach' }); autoSave(); return;
           }
@@ -481,7 +486,9 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
       if (!live || !league || paused) return;
       try {
         const next = stepRound(live);
-        const interval = managedRoundMatch(live, selectedTeamId)?.minute === 44 && managedRoundMatch(next, selectedTeamId)?.minute === 45;
+        const before = managedRoundMatch(live, selectedTeamId)?.minute;
+        const minute = managedRoundMatch(next, selectedTeamId)?.minute;
+        const interval = before === 44 && minute === 45 || before === 104 && minute === 105;
         if (next.clock >= roundEndClock(next)) commitCareer(finishCareerEvent(careerOf(get()), liveCompetition, next), liveCompetition, next.round);
         else { set({ live: next, paused: interval }); autoSave(); }
       } catch (error) { set({ paused: true }); fail(error); }
@@ -546,7 +553,9 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         if (needsSeasonSponsor(previous)) throw new Error(seasonSponsorMessage);
         const next = advanceCoachWeek(previous);
         const round = next.league.schedule.find((stage) => stage.matches.some((match) => match.status !== 'finished'))?.round ?? next.league.schedule.length;
-        set({ ...next, currentRound: round, screen: seasonComplete(next) ? 'awards' : 'coach', error: null, message: next.season !== previous.season ? 'Nova temporada iniciada.' : 'Uma semana avançou.' });
+        const renewed = previous.league.teams[0].countryId === 'ESP' && previous.league.phases?.year !== next.league.phases?.year;
+        set({ ...next, ...(renewed ? { lastRound: null } : {}), currentRound: round, screen: seasonComplete(next) ? 'awards' : 'coach', error: null,
+          message: next.season !== previous.season ? 'Nova temporada iniciada.' : 'Uma semana avançou.' });
         autoSave();
       } catch (error) { fail(error); }
     },

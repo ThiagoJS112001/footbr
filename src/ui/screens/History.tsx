@@ -39,7 +39,7 @@ export function History() {
       { id: 'from', label: 'Origem', render: (t) => t.fromName }, { id: 'to', label: 'Destino', render: (t) => t.toName }, { id: 'fee', label: 'Valor', align: 'right', render: (t) => currency(t.fee) },
     ]} /></Panel>
     <Panel title="Campanhas concluídas com o treinador" icon="history">{history.length ? history.map((item) => <article className={styles.historyItem} key={item.season}>
-      <h3>Temporada {item.season} · {item.teamName ?? 'Seu clube'} · {item.division ? `Divisão ${item.division} · ${item.position}º lugar` : 'Fora das divisões nacionais'}</h3>
+      <h3>Temporada {item.edition ?? item.season} · {item.teamName ?? 'Seu clube'} · {item.position ? `Divisão ${item.division} · ${item.position}º lugar` : 'Fora das divisões nacionais'}</h3>
       {!!item.division && <><p>{item.points} pontos · Campeão: {item.champion}</p><p>Artilheiro: {item.topScorer} · Copa: {item.cupChampion ?? 'Não registrada'}</p></>}
       {!!item.promoted.length && <p>Acesso: {item.promoted.join(', ')}</p>}
       {!!item.relegated.length && <p>Rebaixamento: {item.relegated.join(', ')}</p>}

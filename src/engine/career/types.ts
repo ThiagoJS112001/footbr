@@ -70,6 +70,7 @@ export interface PlayerSeasonRecord {
 }
 export interface ClubSeasonRecord {
   teamId: string; teamName: string; season: number; division: number; position: number; points: number;
+  startYear?: number; group?: string;
   goalsFor: number; goalsAgainst: number; leagueTitle: boolean; cupTitle: boolean; biggestWin: string; biggestWinMargin: number; leagueId?: string;
 }
 export interface RoundSummary {
@@ -78,12 +79,13 @@ export interface RoundSummary {
 }
 export interface CalendarEdition {
   season: number;
+  startYear?: number;
   id: string;
   name: string;
   country?: import('./leagueCatalog').CountryId;
   guests?: { id: string; name: string }[];
   guaranteedTeamIds?: string[];
-  rounds: { day: number; round: number; title: string; scores: [string, string, number, number, string?, number?, number?][] }[];
+  rounds: { day: number; round: number; title: string; scores: [string, string, number, number, string?, number?, number?][]; extraTime?: number[] }[];
 }
 export interface CareerSystems {
   calendarHistory?: CalendarEdition[];

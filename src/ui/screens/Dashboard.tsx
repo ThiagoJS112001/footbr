@@ -5,8 +5,8 @@ import { hasLineupAbsences, nextManagedMatch, seasonComplete } from '../../engin
 import { signedSponsor, needsSeasonSponsor, seasonSponsorMessage } from '../../engine/career/sponsors';
 import { coachSuspended } from '../../engine/career/coach';
 import { competitionTeams, cupDay } from '../../engine/career/cup';
-import { careerDate, leagueDefinition, regionalLeagueId } from '../../engine/career/leagueCatalog';
-import { fixturePhase, promotedClubs } from '../../engine/league/phases';
+import { careerDate, leagueDefinition, regionalLeagueId, spanishEditionLabel, spanishReserveId } from '../../engine/career/leagueCatalog';
+import { fixturePhase, leagueChampions, promotedClubs, spanishPhase } from '../../engine/league/phases';
 import { RoundReview } from '../components/RoundReview';
 import { averageOverall, formationLabel, padRound, seasonDate } from '../utils';
 import { ClubBadge } from '../components/ClubBadge';
@@ -41,11 +41,15 @@ export function Dashboard({ league, team }: { league: League; team: Team }) {
   const clubs = competitionTeams(career);
   const homeTeam = clubs.find((club) => club.id === nextMatch?.homeTeamId);
   const awayTeam = clubs.find((club) => club.id === nextMatch?.awayTeamId);
-  const champion = seasonComplete(career) ? league.teams.find((club) => club.id === league.standings[0]?.teamId) : undefined;
   const waiting = !!career.settings && !cup && !pending;
   const complete = seasonComplete(career);
   const regional = league.id === regionalLeagueId;
+  const spanishBackground = league.id === spanishReserveId;
+  const spanish = spanishPhase(league);
   const group = league.phases?.groups.find((item) => item.teamIds.includes(team.id));
+  const spanishGroup = spanish?.groups.length === 2 ? group : undefined;
+  const championId = complete && leagueChampions(league).find((id) => !spanishGroup || spanishGroup.teamIds.includes(id));
+  const champion = championId ? league.teams.find(({ id }) => id === championId) : undefined;
   const lastLeagueRound = league.phases && [...league.schedule].reverse().find((round) => round.matches.some((match) =>
     match.status === 'finished' && (match.homeTeamId === team.id || match.awayTeamId === team.id)));
   const lastMatch = lastLeagueRound && lastLeagueRound.matches.find((match) => match.homeTeamId === team.id || match.awayTeamId === team.id);
@@ -69,17 +73,21 @@ export function Dashboard({ league, team }: { league: League; team: Team }) {
   ];
   return <>
     <div className={styles.clubHero}>
-      <PageHeader eyebrow={`${league.name} · TEMPORADA ${padRound(season)}`} title="Central do Clube" description="Visão geral do clube, próxima partida, desempenho, elenco e principais atualizações." />
+      <PageHeader eyebrow={`${league.name} · ${spanish ? spanishEditionLabel(spanish.year) : `TEMPORADA ${padRound(season)}`}`} title="Central do Clube" description="Visão geral do clube, próxima partida, desempenho, elenco e principais atualizações." />
     </div>
     {systems.board.status === 'active' && !signedSponsor(career, team.id) && <div className={styles.notice}>
       {needsSponsor ? seasonSponsorMessage : 'Três propostas de patrocínio estão disponíveis.'} <button className={styles.textButton} onClick={() => navigate('finances')}>Comparar patrocinadores</button>
     </div>}
     {complete && <section role="status" className={styles.seasonEnd}><Icon name="standings" size={30} /><div><h2>Temporada encerrada</h2>
-      {champion && standing && <p>Campeão: <strong>{champion.name}</strong>. Seu clube terminou em {standing.position}º lugar.</p>}
+      {champion && standing && <p>{spanishGroup ? `Campeão do ${spanishGroup.id}` : 'Campeão'} · <strong>{champion.name}</strong>. Seu clube terminou em {standing.position}º lugar.</p>}
       <button className={styles.primaryButton} onClick={() => navigate('awards')}>Ver premiações da temporada</button></div></section>}
     {regional && <div className={styles.notice}>Seu clube disputa uma vaga na próxima Série D pelo processo anual de classificação. Você pode seguir no cargo ou consultar propostas de outros clubes.
       <button className={styles.textButton} onClick={() => navigate('coach')}>Ver propostas de emprego</button></div>}
+    {spanishBackground && <div className={styles.notice}>O clube pode voltar à Primera Federación pela simulação anual das divisões inferiores.
+      <button className={styles.textButton} onClick={() => navigate('coach')}>Ver propostas de emprego</button></div>}
     {league.id === 'BR-D' && promotedClubs(league).includes(team.id) && <p role="status" className={styles.notice}>Acesso à Série C garantido.</p>}
+    {spanish && promotedClubs(league).includes(team.id) && <p role="status" className={styles.notice}>
+      Acesso {league.id === 'ESP-2' ? 'à LaLiga' : 'à Segunda División'} garantido.</p>}
     <div className={overview.top}>
         <Panel title="Próxima Partida" icon="cup" className={overview.fixture}>
           {nextMatch && homeTeam && awayTeam ? <>
@@ -95,7 +103,7 @@ export function Dashboard({ league, team }: { league: League; team: Team }) {
             {!waiting && <button className={styles.secondaryButton} disabled={disabled} onClick={() => navigate('lineup')}><Icon name="calendar" size={18} /> Preparar partida</button>}
             <button className={styles.primaryButton} disabled={disabled || needsSponsor && !waiting} aria-keyshortcuts="J" title="Atalho J" onClick={() => needsLineup && !waiting ? navigate('lineup') : void state.advanceRound()}><Icon name="match" size={18} /> {isAdvancing ? 'Simulando…' : waiting ? 'Avançar calendário' : 'Jogar rodada'}</button>
             {!waiting && <button className={styles.secondaryButton} disabled={disabled || needsSponsor} onClick={() => needsLineup ? navigate('lineup') : state.kickOff()}><Icon name="trend" size={18} /> Acompanhar ao vivo</button>}
-            {career.settings && (regional || fixtureDay !== undefined && fixtureDay - career.settings.day > 7) && <button className={styles.secondaryButton} disabled={disabled} onClick={() => void state.advanceCalendarWeek()}>Avançar uma semana</button>}
+            {career.settings && (regional || spanishBackground || fixtureDay !== undefined && fixtureDay - career.settings.day > 7) && <button className={styles.secondaryButton} disabled={disabled} onClick={() => void state.advanceCalendarWeek()}>Avançar uma semana</button>}
           </div>}
         </Panel>
         <div className={overview.squadOverview}>

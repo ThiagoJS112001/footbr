@@ -49,7 +49,7 @@ export function matchRatings(match: Match): PlayerMatchRating[] {
         break;
     }
   }
-  for (const id of active) leave(id, 90);
+  for (const id of active) leave(id, match.extraTime ? 120 : 90);
   for (const event of match.commentary ?? []) {
     if (event.playerId && event.kind !== 'pressure') add(event.playerId, event.kind === 'save' ? .1 : .03);
   }

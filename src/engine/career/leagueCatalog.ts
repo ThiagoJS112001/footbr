@@ -7,7 +7,7 @@ export const countries = {
 
 export type CountryId = keyof typeof countries;
 export type Tiebreak = 'wins' | 'goalDifference' | 'goalsFor';
-export type TableTiebreak = 'head-to-head-points' | 'head-to-head-goals' | 'cards';
+export type TableTiebreak = 'head-to-head-points' | 'head-to-head-goals' | 'cards' | 'rfef';
 export type KnockoutTiebreak = 'penalties' | 'ranking';
 export type PyramidVersion = 1 | 2;
 export interface LeagueDefinition {
@@ -55,7 +55,21 @@ export const leagueCatalog: readonly LeagueDefinition[] = [
 ];
 
 const definitions = new Map(leagueCatalog.map((league) => [league.id, league]));
-export const leagueDefinition = (id?: string) => id ? definitions.get(id) : undefined;
+export const spanishLeagueIds = ['ESP-1', 'ESP-2', 'ESP-3'] as const;
+export const spanishReserveId = 'ESP-REGIONAL';
+export const isSpanishLeague = (id?: string): id is typeof spanishLeagueIds[number] => spanishLeagueIds.some((value) => value === id);
+const spanishDefinitions: readonly LeagueDefinition[] = [
+  { ...definitions.get('ESP-1')!, name: 'LaLiga', relegationSpots: 3 },
+  { ...europe, id: 'ESP-2', name: 'Segunda División', country: 'ESP', division: 2,
+    participants: 22, strength: 59, cash: .75, sponsor: .61, prize: 68_000, promotionSpots: 3, relegationSpots: 4 },
+  { ...europe, id: 'ESP-3', name: 'Primera Federación', country: 'ESP', division: 3,
+    participants: 40, strength: 49, cash: .42, sponsor: .28, prize: 24_000, promotionSpots: 4, relegationSpots: 10 },
+];
+const spanishByEdition: Readonly<Partial<Record<number, readonly LeagueDefinition[]>>> = { 2026: spanishDefinitions };
+export const spanishLeagueDefinition = (id: string, year: number) =>
+  (spanishByEdition[year] ?? spanishDefinitions).find((definition) => definition.id === id);
+export const playableLeagueCatalog = leagueCatalog.flatMap((league) => league.id === 'ESP-1' ? spanishDefinitions : [league]);
+export const leagueDefinition = (id?: string) => id ? definitions.get(id) ?? spanishDefinitions.find((entry) => entry.id === id) : undefined;
 export const legacyLeagueCatalog = leagueCatalog.filter(({ id }) => id !== 'BR-D');
 export const regionalLeagueId = 'BR-REGIONAL';
 export const pyramidStartDate = '2027-01-01';
@@ -117,6 +131,7 @@ export function leagueForSeason(definition: LeagueDefinition, year?: number): Le
 }
 export const countryOf = (country?: CountryId) => countries[country ?? 'BR'];
 export const defaultStartDate = '2026-08-01';
+export const spanishStartDate = '2027-07-01';
 export const seasonDays = 364;
 
 export interface CareerSettings {
@@ -125,6 +140,7 @@ export interface CareerSettings {
   databaseVersion: number;
   day: number;
   pyramidVersion?: PyramidVersion;
+  spainYear?: number;
 }
 
 export const competitionYear = (settings: CareerSettings, season: number) =>
@@ -141,6 +157,10 @@ export const serieDFormat = {
 export const roundRobinRounds = (participants: number, legs: number) => (participants - (participants % 2 ? 0 : 1)) * legs;
 
 export function editionFixtureCount(entry: LeagueDefinition, active: string[], year = pyramidFirstYear): number {
+  if (active.includes('ESP-2') || active.includes('ESP-3')) {
+    if (entry.id === 'ESP-2') return fixtureCount(entry) + 6;
+    if (entry.id === 'ESP-3') return entry.participants * (entry.participants / 2 - 1) + 12;
+  }
   const definition = leagueForSeason(entry, year);
   if (definition.id === 'BR-D') {
     const { groupSize, groupLegs, advancePerGroup } = serieDFormat;
@@ -171,3 +191,10 @@ export function careerDate(settings: CareerSettings, season: number, day: number
   date.setUTCDate(date.getUTCDate() + day);
   return date;
 }
+
+export const daysBetween = (start: Date, end: Date) => Math.round((end.getTime() - start.getTime()) / 86_400_000);
+export const careerSeasonEnd = (settings: CareerSettings, season: number) => settings.spainYear === undefined
+  ? seasonDays - 1 : daysBetween(careerDate(settings, season, 0), careerDate(settings, season + 1, 0)) - 1;
+export const spanishSeasonOffset = (settings: CareerSettings, season: number, year = settings.spainYear!) =>
+  daysBetween(careerDate(settings, season, 0), new Date(Date.UTC(year, 6, 1, 12)));
+export const spanishEditionLabel = (year: number) => `${year}/${String(year + 1).slice(-2)}`;

@@ -59,6 +59,7 @@ export interface Match {
   /** W.O. por falta de escalação elegível; não gera gols para artilheiros. */
   forfeitTeamIds?: string[];
   penalties?: MatchScore;
+  extraTime?: true;
   winnerTeamId?: string;
   styleChanges?: { minute: number; teamId: string; style: Tactic['style'] }[];
 }

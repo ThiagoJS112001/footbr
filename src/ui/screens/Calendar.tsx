@@ -14,11 +14,11 @@ import { CupBracket } from './Cup';
 import { AwardArchive } from './Awards';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
-import { competitionYear, countries, careerDate, leagueDefinition, regionalLeagueId } from '../../engine/career/leagueCatalog';
+import { competitionYear, countries, careerDate, isSpanishLeague, leagueDefinition, regionalLeagueId, spanishEditionLabel, spanishReserveId } from '../../engine/career/leagueCatalog';
 import { activeTeams, worldLeagues } from '../../engine/career/world';
 import { cupDay } from '../../engine/career/cup';
-import { groupStandings, phaseNames, regularPhaseRounds, serieCLeagueFormat } from '../../engine/league/phases';
-import { seasonSeed } from '../../engine/career/career';
+import { groupStandings, phaseNames, regularPhaseRounds, serieCLeagueFormat, spanishPhase } from '../../engine/league/phases';
+import { leagueSeed } from '../../engine/career/career';
 import { LeagueBracket } from '../components/LeagueBracket';
 
 const calendarViews = [
@@ -40,10 +40,13 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
   const [country, setCountry] = useState('all');
   const [club, setClub] = useState('mine');
   const [edition, setEdition] = useState<number | null>(null);
+  const [spainEdition, setSpainEdition] = useState<number | null>(null);
   const [group, setGroup] = useState('all');
   const season = edition ?? career.season;
-  const archived = season !== career.season;
-  const archive = (career.systems.calendarHistory ?? []).filter((entry) => entry.season === season);
+  const spanish = !!career.settings?.spainYear && (country === 'ESP' || isSpanishLeague(competitionId));
+  const spanishYear = spanish ? spainEdition ?? career.settings!.spainYear : undefined;
+  const archived = spanish ? spanishYear !== career.settings!.spainYear : season !== career.season;
+  const archive = (career.systems.calendarHistory ?? []).filter((entry) => spanish ? entry.startYear === spanishYear : entry.season === season);
   const divisions = career.settings ? worldLeagues(career) : [league];
   const selectedLeague = archived ? undefined : divisions.find(({ id }) => id === competitionId);
   const groups = [...(selectedLeague?.phases?.groups ?? []), ...(selectedLeague?.phases?.quadrangulars ?? [])];
@@ -52,7 +55,7 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
   const groupIsQuadrangular = groupFilter && selectedLeague?.phases?.quadrangulars?.includes(groupFilter);
   const ownGroup = league.phases?.groups.length && league.phases.groups.length > 1
     ? league.phases.groups.find(({ teamIds }) => teamIds.includes(selectedTeamId)) : undefined;
-  const compactTable = ownGroup ? { ...league, standings: groupStandings(league, ownGroup, seasonSeed(career)) } : league;
+  const compactTable = ownGroup ? { ...league, standings: groupStandings(league, ownGroup, leagueSeed(career, league)) } : league;
   const stateCup = managedCup(career, 'state');
   const cups = allCups(career).filter((cup) => career.settings ? cup.status === 'active' : !career.systems.stateCups?.includes(cup) || cup === stateCup);
   const selectedCup = archived ? undefined : cups.find((cup) => cup.id === competitionId);
@@ -68,23 +71,28 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
   const isOwn = (match: Match) => match.homeTeamId === selectedTeamId || match.awayTeamId === selectedTeamId;
   const visible = (match: Match) => career.settings ? club === 'all' || (club === 'mine' ? isOwn(match) : match.homeTeamId === club || match.awayTeamId === club) : !onlyMine || isOwn(match);
   const leagueRounds = divisions.flatMap((division) => division.schedule.map((round) => ({
-    key: `${division.id}-${round.round}`, week: round.round, dayOffset: 1, day: round.day,
+    key: `${division.id}-${round.round}`, week: round.round, dayOffset: 1, day: round.day, dateSeason: career.season,
     title: round.phase ? `${round.phase}${round.phase === phaseNames.semifinals && division.id === 'BR-D' ? ' e playoffs' : ''} · ${round.leg ? round.leg === 1 ? 'Ida' : 'Volta' : `Rodada ${padRound(round.round)}`}` : `Rodada ${padRound(round.round)}`, name: division.name,
+    edition: spanishPhase(division)?.year,
     matches: division === selectedLeague && groupIds ? (groupIsQuadrangular ? round.phase === phaseNames.quadrangulars
-      : round.round <= regularPhaseRounds(division)) ? round.matches.filter(({ homeTeamId }) => groupIds.has(homeTeamId)) : [] : round.matches,
+      : round.round <= regularPhaseRounds(division) || !!spanishPhase(division))
+      ? round.matches.filter(({ homeTeamId, awayTeamId }) => groupIds.has(homeTeamId) || !!spanishPhase(division) && groupIds.has(awayTeamId)) : [] : round.matches,
     cup: false, id: division.id, country: division.teams[0].countryId,
     turn: round.round <= regularPhaseRounds(division) && leagueDefinition(division.competitionId)?.legs === 1
       ? 'TURNO ÚNICO' : round.round <= regularPhaseRounds(division) / 2 ? 'TURNO' : 'RETURNO',
   })));
   const cupRounds = cups.flatMap((cup) => cup.rounds.map((round) => ({
     key: `${cup.id}-${round.round}`, week: round.afterRound, dayOffset: 5, day: career.settings ? cupDay(cup, round) : undefined, title: round.name, name: cup.name,
+    dateSeason: career.season, edition: undefined,
     matches: round.matches, cup: true, id: cup.id, country: cup.id.startsWith('continental-') ? undefined : 'BR' as const, turn: '',
   })));
   const archivedRounds = archive.flatMap((entry) => entry.rounds.map((round) => ({
     key: `${entry.id}-${round.round}`, id: entry.id, day: round.day, week: round.round, dayOffset: 0, title: round.title, name: entry.name, country: entry.country,
+    dateSeason: entry.season, edition: entry.startYear,
     cup: !leagueDefinition(entry.id), turn: '', matches: round.scores.map(([homeTeamId, awayTeamId, home, away, winnerTeamId, penaltiesHome, penaltiesAway], index): Match => ({
       id: `${entry.id}-${round.round}-${index}`, homeTeamId, awayTeamId, score: { home, away }, status: 'finished', events: [], statistics: null, homeLineup: null, awayLineup: null,
-      winnerTeamId, penalties: penaltiesHome !== undefined && penaltiesAway !== undefined ? { home: penaltiesHome, away: penaltiesAway } : undefined,
+      winnerTeamId, extraTime: round.extraTime?.includes(index) ? true : undefined,
+      penalties: penaltiesHome !== undefined && penaltiesAway !== undefined ? { home: penaltiesHome, away: penaltiesAway } : undefined,
     })),
   })));
   const rounds = (archived ? archivedRounds : [...leagueRounds, ...cupRounds]).filter((round) => (competitionId === 'all' || round.id === competitionId)
@@ -109,6 +117,7 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
       <strong className={styles.calendarScore} aria-label={match.score ? `Placar ${match.score.home} a ${match.score.away}` : 'Jogo a disputar'}>
         {match.score ? `${match.score.home} – ${match.score.away}` : '×'}{match.forfeitTeamIds?.length ? <small>W.O.</small> : null}
         {match.penalties && <small>Pên. {match.penalties.home}–{match.penalties.away}</small>}
+        {match.extraTime && <small>Prorrogação</small>}
         {match.status === 'finished' && !archived && <small className={views.fixtureRatingLink}>Ver notas</small>}
       </strong>
       <span className={styles.calendarAway}><ClubBadge name={awayName} image={away?.identity?.facts.image} />{awayName}</span>
@@ -127,11 +136,17 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
     <PageHeader eyebrow="AGENDA DE JOGOS" title="Calendário" description="Acompanhe os próximos jogos, resultados e o andamento das competições." />
     <div className={views.calendarControls}>
       {career.settings && view !== 'Premiações' && <>
-        <label className={styles.filterLabel}>Temporada<select value={season} onChange={(event) => { const value = Number(event.target.value); setEdition(value === career.season ? null : value); setCompetitionId('all'); setResultLimit(10); setRoundLimit(16); setView(value === career.season ? 'Próximos jogos' : 'Resultados'); }}>
+        {spanish ? <label className={styles.filterLabel}>Temporada<select value={spanishYear} onChange={(event) => {
+          const year = Number(event.target.value); setSpainEdition(year === career.settings!.spainYear ? null : year);
+          setResultLimit(10); setRoundLimit(16); setView(year === career.settings!.spainYear ? 'Próximos jogos' : 'Resultados');
+        }}>
+          {[...new Set([career.settings.spainYear!, ...(career.systems.calendarHistory ?? []).flatMap((entry) => entry.startYear ? [entry.startYear] : [])])]
+            .sort((a, b) => b - a).map((year) => <option key={year} value={year}>{spanishEditionLabel(year)}</option>)}
+        </select></label> : <label className={styles.filterLabel}>Temporada<select value={season} onChange={(event) => { const value = Number(event.target.value); setEdition(value === career.season ? null : value); setCompetitionId('all'); setResultLimit(10); setRoundLimit(16); setView(value === career.season ? 'Próximos jogos' : 'Resultados'); }}>
           {[...new Set([career.season, ...(career.systems.calendarHistory ?? []).map((item) => item.season)])].sort((a, b) => b - a).map((year) =>
             <option key={year} value={year}>{competitionYear(career.settings!, year) ? `Edição ${competitionYear(career.settings!, year)}` : `Temporada ${year}`}</option>)}
-        </select></label>
-        <label className={styles.filterLabel}>País<select value={country} onChange={(event) => { setCountry(event.target.value); setCompetitionId('all'); setClub('all'); setResultLimit(10); setRoundLimit(16); }}>
+        </select></label>}
+        <label className={styles.filterLabel}>País<select value={country} onChange={(event) => { setCountry(event.target.value); setCompetitionId('all'); setClub('all'); setSpainEdition(null); setResultLimit(10); setRoundLimit(16); }}>
           <option value="all">Todos os países</option>{Object.entries(countries).filter(([id]) => divisions.some((division) => division.teams[0].countryId === id)).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}
           {cups.some((cup) => cup.id.startsWith('continental-')) && <option value="SA">América do Sul</option>}
         </select></label>
@@ -175,7 +190,7 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
             const finished = round.matches.every((match) => match.status === 'finished');
             const next = !round.cup && round.id === league.id && round.week === currentRound && !finished;
             return <details className={styles.roundCard} key={round.key} open={next || (round.cup && round.week === 0 && !finished)}>
-              <summary><span><strong>{round.title}</strong><small>{career.settings ? `${round.name} · ${careerDate(career.settings, season, round.day!).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}` : round.cup ? round.name : round.turn}</small></span>
+              <summary><span><strong>{round.title}</strong><small>{career.settings ? `${round.name} · ${careerDate(career.settings, round.dateSeason, round.day!).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}` : round.cup ? round.name : round.turn}</small></span>
                 <span className={finished ? styles.finishedTag : next ? styles.currentTag : styles.subtleTag}>{finished ? 'Concluída' : next ? 'Próxima rodada' : 'A disputar'}</span></summary>
               <ul>{round.matches.filter(visible).map((match) => <li key={match.id} className={`${views.calendarRoundGame} ${isOwn(match) ? styles.ownMatch : ''}`}>{renderMatch(match)}</li>)}</ul>
             </details>;
@@ -183,8 +198,8 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
         ) : <Panel title={view} icon={results ? 'trend' : 'calendar'} className={views.surface}>
           {agenda.length ? <ul className={views.calendarAgenda}>{agenda.slice(0, results ? resultLimit : 10).map(({ match, round }) => (
             <li key={`${round.key}-${match.id}`}>
-              <time>{career.settings ? careerDate(career.settings, season, round.day!).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : seasonDate(state.season, round.week, round.dayOffset, state.source?.seasons[0]?.year)}</time>
-              <div className={views.calendarCompetition}><span className={round.cup ? styles.subtleTag : styles.pill}><Icon name="cup" size={14} />{round.name}</span><small>{round.title}</small></div>
+              <time>{career.settings ? careerDate(career.settings, round.dateSeason, round.day!).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : seasonDate(state.season, round.week, round.dayOffset, state.source?.seasons[0]?.year)}</time>
+              <div className={views.calendarCompetition}><span className={round.cup ? styles.subtleTag : styles.pill}><Icon name="cup" size={14} />{round.name}</span><small>{round.title}{round.edition && ` · ${spanishEditionLabel(round.edition)}`}</small></div>
               {renderMatch(match)}
             </li>
           ))}</ul> : <p className={views.empty}>{results ? 'Nenhum resultado para esta seleção.' : 'Nenhum jogo a disputar nesta seleção.'}</p>}
@@ -193,7 +208,7 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
         </Panel>}
       </div>
       <aside className={views.stack}>
-        {league.id !== regionalLeagueId && <Panel title={ownGroup ? `${league.name} · ${ownGroup.id}` : league.name} icon="cup" className={`${views.surface} ${views.calendarStandings} ${views.dense}`}
+        {league.id !== regionalLeagueId && league.id !== spanishReserveId && <Panel title={ownGroup ? `${league.name} · ${ownGroup.id}` : league.name} icon="cup" className={`${views.surface} ${views.calendarStandings} ${views.dense}`}
           action={<button className={styles.textButton} onClick={() => state.navigate('standings')}>Ver classificação <Icon name="arrow" size={15} /></button>}>
           <StandingsTable league={compactTable} selectedTeamId={selectedTeamId} compact leaders={3} showRecord />
         </Panel>}

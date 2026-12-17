@@ -7,7 +7,7 @@ import { appointCoach, coachJobs, dismissCoach, negotiatedSalary } from './coach
 import { clubProfile } from '../models/personality';
 import { minutesPlayed } from '../league/season';
 import { groupStandings } from '../league/phases';
-import { seasonSeed } from './career';
+import { leagueSeed } from './career';
 
 export function boardGroup(league: League, teamId?: string) {
   return league.phases && league.phases.groups.length > 1 ? league.phases.groups.find((group) => group.teamIds.includes(teamId ?? '')) : undefined;
@@ -31,7 +31,7 @@ export function evaluateBoard(career: Career, round: number): Career {
   if (!boardReviewDue(career, round)) return career;
   const team = ownTeam(career);
   const group = boardGroup(career.league, team.id);
-  const standings = group ? groupStandings(career.league, group, seasonSeed(career)) : career.league.standings;
+  const standings = group ? groupStandings(career.league, group, leagueSeed(career, career.league)) : career.league.standings;
   const row = standings.find((r) => r.teamId === career.selectedTeamId)!;
   const targetPpg = 2.25 - (board.targetPosition - 1) / (standings.length - 1) * 1.1;
   const ratio = (row.points - (board.startingPoints ?? 0)) / Math.max(1, row.played - board.appointedRound) / targetPpg;

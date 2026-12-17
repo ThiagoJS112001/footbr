@@ -12,7 +12,7 @@ import { generateSchedule } from './calendar.ts';
 import { leagueConfig as config } from './config.ts';
 import { autoPickLineup, LineupUnavailableError, validateLineup } from './lineup.ts';
 import { calculateStandings } from './standings.ts';
-import { closeLeagueRound } from './phases.ts';
+import { closeLeagueRound, spanishPhase } from './phases.ts';
 import { matchFatigue } from '../models/personality.ts';
 
 export interface TopScorer {
@@ -56,7 +56,7 @@ export function minutesPlayed(match: Match, teamId: string): Map<string, number>
       entered.set(event.playerInId, event.minute);
     } else if (event.type === 'injury' || (event.type === 'card' && event.card === 'red')) leave(event.playerId, event.minute);
   }
-  for (const [id, start] of entered) minutes.set(id, simulationConfig.minutes - start);
+  for (const [id, start] of entered) minutes.set(id, match.extraTime ? 120 - start : simulationConfig.minutes - start);
   return minutes;
 }
 
@@ -129,6 +129,7 @@ export interface RoundSession {
   kickoffs: Readonly<Record<string, number>>;
   games: MatchSession[];
   forfeits: Match[];
+  firstLegMargins?: Readonly<Record<string, number>>;
 }
 
 /** Horários ausentes compartilham a primeira saída registrada ou o início da rodada. */
@@ -174,8 +175,12 @@ export function startRound(league: League, seed: number, lineups: Record<string,
     games.push(game);
   }
   const kickoffs = fixtureKickoffs(round.matches);
+  const firstLegMargins = round.leg === 2 && spanishPhase(league) ? Object.fromEntries(round.matches.flatMap((match, index) => {
+    const first = league.schedule[round.round - 2].matches[index];
+    return first.score && !first.forfeitTeamIds?.length ? [[match.id, first.score.away - first.score.home]] : [];
+  })) : undefined;
   return { round: round.round, seed, clock: Math.min(...round.matches.filter((m) => m.status !== 'finished').map((m) => kickoffs[m.id])),
-    fixtures: round.matches, kickoffs, games, forfeits };
+    fixtures: round.matches, kickoffs, games, forfeits, firstLegMargins };
 }
 
 export function managedRoundMatch(session: RoundSession, teamId: string | null) {
@@ -190,7 +195,16 @@ export function roundEndClock(session: RoundSession): number {
 export function advanceRoundClock(session: RoundSession, target: number): RoundSession {
   const clock = Math.min(roundEndClock(session), target);
   if (clock <= session.clock) return session;
-  return { ...session, clock, games: session.games.map((game) => advanceMatch(game, clock - session.kickoffs[game.id])) };
+  const games = session.games.map((game) => {
+    const elapsed = clock - session.kickoffs[game.id];
+    const played = advanceMatch(game, elapsed);
+    const margin = session.firstLegMargins?.[game.id];
+    if (margin === undefined || played.minute !== 90 || played.config.minutes !== 90
+      || played.home.goals - played.away.goals + margin !== 0) return played;
+    return advanceMatch({ ...played, config: { ...played.config, minutes: 120 } }, elapsed);
+  });
+  const next = { ...session, clock, games };
+  return target > clock && roundEndClock(next) > clock ? advanceRoundClock(next, target) : next;
 }
 
 export function stepRound(session: RoundSession): RoundSession {
@@ -200,7 +214,7 @@ export function stepRound(session: RoundSession): RoundSession {
 }
 
 export function completeRoundSession(session: RoundSession): RoundSession {
-  return advanceRoundClock(session, roundEndClock(session));
+  return advanceRoundClock(session, roundEndClock(session) + (session.firstLegMargins ? 30 : 0));
 }
 
 export function finishRound(league: League, session: RoundSession, effects: { days?: number; recovery?: number; onlyParticipants?: boolean } = {}): League {
@@ -208,7 +222,8 @@ export function finishRound(league: League, session: RoundSession, effects: { da
   if (roundIndex < 0 || league.schedule[roundIndex].round !== session.round) throw new Error('Rodada inválida.');
   if (session.games.some((game) => game.minute < game.config.minutes)) throw new Error('A rodada ainda está em andamento.');
   const fixtures = league.schedule[roundIndex].matches;
-  const played = [...session.games.map(matchSnapshot), ...session.forfeits];
+  const played = [...session.games.map((game): Match => game.config.minutes === 120
+    ? { ...matchSnapshot(game), extraTime: true } : matchSnapshot(game)), ...session.forfeits];
   const matches = [...played, ...fixtures.filter((match) => match.status === 'finished')];
   if (matches.length !== fixtures.length || new Set(matches.map((m) => m.id)).size !== fixtures.length
     || fixtures.some((f) => !matches.some((m) => m.id === f.id && m.homeTeamId === f.homeTeamId && m.awayTeamId === f.awayTeamId && m.status === 'finished'))) throw new Error('Resultados incompatíveis com a rodada.');
@@ -234,6 +249,7 @@ export function playRound(league: League, seed: number, lineups: Record<string, 
   const prepared = league.schedule.length ? league : { ...league, schedule: generateSchedule(league.teams.map((team) => team.id)) };
   if (prepared.schedule.every((r) => r.matches.every((m) => m.status === 'finished'))) return prepared.phases ? prepared : { ...prepared, standings: calculateStandings(prepared, seed) };
   const session = startRound(prepared, seed, lineups, simulationConfig, compact ? '' : undefined);
+  if (session.firstLegMargins) return finishRound(prepared, completeRoundSession(session));
   session.games = session.games.map(finishMatch);
   return finishRound(prepared, session);
 }

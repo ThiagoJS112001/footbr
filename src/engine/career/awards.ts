@@ -1,6 +1,6 @@
 import type { League, Match, Player, Team } from '../models';
 import { createBoard } from './board';
-import { addFinance, type Career } from './career';
+import { addFinance, careerLeaguesComplete, type Career } from './career';
 import { setCoach, coachOf } from './coach';
 import { allCups, cupGuests } from './cup';
 import { activeSponsor, sponsorBrands } from './sponsors';
@@ -10,7 +10,7 @@ import { pickAwardSelection, pickCoachAward, pickPlayerAwards, rankCampaigns } f
 import { awardConfig, awardLabels } from './awardTypes';
 import type { AwardClub, AwardPlayer, AwardsContext, CompetitionAwards, PlayerAwardKind, SponsorAwardKind } from './awardTypes';
 import type { Cup } from './types';
-import { leagueComplete, promotedClubs, relegatedClubs } from '../league/phases';
+import { leagueComplete, promotedClubs, relegatedClubs, spanishPhase } from '../league/phases';
 
 const clubInfo = (team: Team): AwardClub => ({ teamId: team.id, teamName: team.name });
 const playerInfo = (player: Player): AwardPlayer => ({ playerId: player.id, playerName: player.name,
@@ -25,13 +25,15 @@ export function captureAwardsContext(career: Career): Career {
   for (const player of [...teams.flatMap((team) => team.squad), ...career.freeAgents]) {
     if (!players.has(player.id)) players.set(player.id, playerInfo(player));
   }
-  if (current && current.players.length === players.size) return career;
-  const clubs = current?.clubs ?? worldLeagues(career).flatMap((league) => league.teams.map((team) =>
-    clubContext(team, career.systems.board.teamId === team.id ? career.systems.board.targetPosition : createBoard(team, league).targetPosition)));
+  const clubs = new Map(current?.clubs.map((club) => [club.teamId, club]));
+  for (const league of worldLeagues(career)) for (const team of league.teams) if (!clubs.has(team.id)) {
+    clubs.set(team.id, clubContext(team, career.systems.board.teamId === team.id ? career.systems.board.targetPosition : createBoard(team, league).targetPosition));
+  }
+  if (current && current.players.length === players.size && current.clubs.length === clubs.size) return career;
   const competitionsInProgress = current ? current.competitionsInProgress : [
-    ...worldLeagues(career).map(({ id, schedule }) => ({ id, rounds: schedule })), ...allCups(career),
+    ...worldLeagues(career).filter((league) => !spanishPhase(league)).map(({ id, schedule }) => ({ id, rounds: schedule })), ...allCups(career),
   ].filter(({ rounds }) => rounds.some((round) => round.matches.some((match) => match.status === 'finished'))).map(({ id }) => id);
-  return { ...career, systems: { ...career.systems, awardsContext: { season: career.season, clubs, players: [...players.values()], competitionsInProgress } } };
+  return { ...career, systems: { ...career.systems, awardsContext: { season: career.season, clubs: [...clubs.values()], players: [...players.values()], competitionsInProgress } } };
 }
 
 const clubContext = (team: Team, target: number) => {
@@ -56,9 +58,12 @@ export function finalizeLeagueAwards(career: Career, league: League): Career {
   if (!league.schedule.length || !leagueComplete(league)
     || competitionEdition(career, league.id)) return career;
   const ranking = league.standings.map((row) => row.teamId);
+  const phase = spanishPhase(league);
   return finalizeCompetition(career, {
     id: league.id, name: league.name, kind: 'league', division: league.teams[0].division, ranking, rounds: league.schedule,
     promoted: promotedClubs(league), relegated: relegatedClubs(league),
+    startYear: phase?.year, groups: phase && phase.groups.length > 1 ? phase.groups.map((group) => ({ group: group.id,
+      ranking: ranking.filter((id) => group.teamIds.includes(id)) })) : undefined,
   });
 }
 
@@ -73,8 +78,9 @@ export function finalizeCupAwards(career: Career, cup: Cup): Career {
     promoted: [], relegated: [], guests: cupGuests(cup) });
 }
 
-function finalizeCompetition(career: Career, event: Pick<CompetitionAwards, 'id' | 'name' | 'kind' | 'division'> & {
+function finalizeCompetition(career: Career, event: Pick<CompetitionAwards, 'id' | 'name' | 'kind' | 'division' | 'startYear'> & {
   ranking: string[]; rounds: { matches: Match[] }[]; promoted: string[]; relegated: string[]; guests?: Team[];
+  groups?: { group: string; ranking: string[] }[];
 }): Career {
   career = captureAwardsContext(career);
   const context = withGuests(career.systems.awardsContext!, event.guests ?? []);
@@ -85,8 +91,9 @@ function finalizeCompetition(career: Career, event: Pick<CompetitionAwards, 'id'
   const { players, selection } = pickPlayerAwards(rows);
   const coach = !context.competitionsInProgress?.includes(event.id) && rows.some((row) => row.eligible)
     ? pickCoachAward(event.rounds, event.ranking, context, knockout) : null;
-  const { id, name, kind, division } = event;
+  const { id, name, kind, division, startYear } = event;
   const edition: CompetitionAwards = { id, name, kind, division, season: career.season, players, selection, coach,
+    startYear, groupResults: event.groups?.map(({ group, ranking }) => ({ group, champion: lookup(ranking[0]), runnerUp: lookup(ranking[1]) })),
     champion: lookup(event.ranking[0]), runnerUp: lookup(event.ranking[1]),
     promoted: event.promoted.map(lookup), relegated: event.relegated.map(lookup) };
   let next: Career = { ...career, systems: { ...career.systems, competitionAwards: [...(career.systems.competitionAwards ?? []), edition] } };
@@ -95,7 +102,8 @@ function finalizeCompetition(career: Career, event: Pick<CompetitionAwards, 'id'
     const profile = coachOf(next);
     next = setCoach(next, { ...profile, reputation: Math.min(100, profile.reputation + awardConfig.coachReputation) });
   }
-  const bonuses: { kind: SponsorAwardKind; club: AwardClub }[] = [{ kind: 'title', club: edition.champion }];
+  const bonuses: { kind: SponsorAwardKind; club: AwardClub }[] = (edition.groupResults?.map(({ champion }) => champion) ?? [edition.champion])
+    .map((club) => ({ kind: 'title', club }));
   for (const { kind, winner } of players) if (kind !== 'golden-glove') bonuses.push({ kind, club: winner });
   if (coach) bonuses.push({ kind: 'coach', club: coach });
   for (const { kind, club } of bonuses) {
@@ -158,7 +166,7 @@ export function agePrestige(player: Player, season: number, totals: ReturnType<t
 
 export function completeSeasonAwards(career: Career): Career {
   if (career.systems.seasonAwards?.some((entry) => entry.season === career.season)
-    || !worldLeagues(career).every(leagueComplete)
+    || !careerLeaguesComplete(career)
     || allCups(career).some((cup) => cup.status === 'active' && !cup.championId)) return career;
   let next = captureAwardsContext(career);
   for (const league of worldLeagues(next)) next = finalizeLeagueAwards(next, league);

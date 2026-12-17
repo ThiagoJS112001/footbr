@@ -20,3 +20,10 @@ A composição `FootBRCentralDoClube` dura 25 segundos e destaca próxima partid
 ```powershell
 npx.cmd remotion render FootBRCentralDoClube ../out/footbr-teaser-central-do-clube-v2.mp4 --codec=h264 --audio-codec=aac --pixel-format=yuv420p --crf=17
 ```
+
+A composição `FootBR2027-20s` dura 20 segundos no formato 4:5. Ela usa capturas da escalação, da Rodada ao Vivo e da classificação da Série D da edição provisória do FootBR 2027.
+O arquivo `trilha-phonk-15s.wav` contém o trecho de 00:15 a 00:35 da música enviada.
+
+```powershell
+npx.cmd remotion render FootBR2027-20s ../out/footbr-2027-20s-phonk.mp4 --codec=h264 --audio-codec=aac --pixel-format=yuv420p --crf=17
+```
