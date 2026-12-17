@@ -38,6 +38,11 @@ export function History() {
       { id: 'season', label: 'Temp.', render: (t) => t.season }, { id: 'round', label: 'Rodada', render: (t) => t.round }, { id: 'name', label: 'Jogador', render: (t) => t.playerName },
       { id: 'from', label: 'Origem', render: (t) => t.fromName }, { id: 'to', label: 'Destino', render: (t) => t.toName }, { id: 'fee', label: 'Valor', align: 'right', render: (t) => currency(t.fee) },
     ]} /></Panel>
-    <Panel title="Campanhas concluídas com o treinador" icon="history">{history.length ? history.map((item) => <article className={styles.historyItem} key={item.season}><h3>Temporada {item.season} · {item.teamName ?? 'Seu clube'} · Divisão {item.division} · {item.position}º lugar</h3><p>{item.points} pontos · Campeão: {item.champion}</p><p>Artilheiro: {item.topScorer} · Copa: {item.cupChampion ?? 'Não registrada'}</p><p>Acesso: {item.promoted.join(', ')}</p><p>Rebaixamento: {item.relegated.join(', ')}</p></article>) : <p className={styles.tableNote}>As campanhas e os recordes são arquivados ao começar a próxima temporada. Os dados da temporada atual já aparecem acima.</p>}</Panel>
+    <Panel title="Campanhas concluídas com o treinador" icon="history">{history.length ? history.map((item) => <article className={styles.historyItem} key={item.season}>
+      <h3>Temporada {item.season} · {item.teamName ?? 'Seu clube'} · {item.division ? `Divisão ${item.division} · ${item.position}º lugar` : 'Fora das divisões nacionais'}</h3>
+      {!!item.division && <><p>{item.points} pontos · Campeão: {item.champion}</p><p>Artilheiro: {item.topScorer} · Copa: {item.cupChampion ?? 'Não registrada'}</p></>}
+      {!!item.promoted.length && <p>Acesso: {item.promoted.join(', ')}</p>}
+      {!!item.relegated.length && <p>Rebaixamento: {item.relegated.join(', ')}</p>}
+    </article>) : <p className={styles.tableNote}>As campanhas e os recordes são arquivados ao começar a próxima temporada. Os dados da temporada atual já aparecem acima.</p>}</Panel>
   </>;
 }

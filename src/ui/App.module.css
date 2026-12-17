@@ -144,8 +144,10 @@
 .selectedRow > td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .selectedRow .tableClub { color: var(--text); font-weight: 700; }
 .qualifiedPosition { color: var(--accent-text); }
+.playoffPosition { color: var(--warning); }
 .relegatedPosition { color: var(--danger); }
 .qualifiedRow > td:first-child { box-shadow: inset 3px 0 var(--accent-dark); }
+.playoffRow > td:first-child { box-shadow: inset 3px 0 var(--warning); }
 .relegatedRow > td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .highlightList { padding: 0 14px; }
 .highlightList li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }

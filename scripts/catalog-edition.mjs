@@ -15,11 +15,11 @@ const { outputFiles: [engine] } = await build({
     export { defaultSimulation } from './src/data/catalog.ts';
     export { createInternationalCareer } from './src/engine/career/international.ts';
     export { allWorldLeagues } from './src/engine/career/world.ts';
-    export { countryOf, leagueCatalog } from './src/engine/career/leagueCatalog.ts';
+    export { countryOf, leagueCatalog, regionalLeagueId } from './src/engine/career/leagueCatalog.ts';
   ` },
   bundle: true, format: 'esm', platform: 'node', write: false,
 });
-const { editionCatalogErrors, defaultSimulation, createInternationalCareer, allWorldLeagues, countryOf, leagueCatalog }
+const { editionCatalogErrors, defaultSimulation, createInternationalCareer, allWorldLeagues, countryOf, leagueCatalog, regionalLeagueId }
   = await import(`data:text/javascript;base64,${Buffer.from(engine.contents).toString('base64')}`);
 
 function generate(manifest) {
@@ -30,7 +30,7 @@ function generate(manifest) {
   const year = Number(manifest.referenceDate.slice(0, 4));
   const noImage = { sourceUrl: null, displayUrl: null, license: null };
   let nextClubId = 0;
-  const leagues = allWorldLeagues(world).map((league) => ({
+  const leagues = allWorldLeagues(world).filter(({ id }) => id !== regionalLeagueId).map((league) => ({
     leagueId: league.id,
     year: ['BR', 'ARG'].includes(league.teams[0].countryId) ? year : year - 1,
     clubs: league.teams.map((team) => {
@@ -38,7 +38,8 @@ function generate(manifest) {
       const id = `${league.id}-${externalId}`;
       return {
         id, externalId, name: team.name, provider: 'demo', rosterKind: 'demo', updatedAt: createdAt,
-        shortName: null, country: countryOf(team.countryId).name, city: team.city, stadium: null, capacity: team.stadium.capacity,
+        shortName: null, country: countryOf(team.countryId).name, city: team.city, state: team.state, region: team.region,
+        stadium: team.stadium.name ?? null, capacity: team.stadium.capacity,
         image: { ...noImage, displayUrl: '/escudos/footbr-2027/provisorio.png', license: 'Arte fictícia criada para o catálogo de teste do FootBR.' },
         players: team.squad.map((player, index) => ({
           id: `${id}-${index + 1}`, externalId: externalId * 100 + index + 1, name: player.name,
@@ -70,7 +71,9 @@ function prepare(input) {
 
 function countCatalog(edition, catalog) {
   const clubs = catalog.leagues.flatMap(({ clubs }) => clubs);
-  return { ...edition, competitions: catalog.leagues.map(({ leagueId }) => leagueId), clubCount: clubs.length,
+  const regional = catalog.leagues.find(({ leagueId }) => leagueId === regionalLeagueId);
+  return { ...edition, competitions: catalog.leagues.filter(({ leagueId }) => leagueId !== regionalLeagueId).map(({ leagueId }) => leagueId),
+    regionalClubCount: regional?.clubs.length, clubCount: clubs.length,
     playerCount: clubs.reduce((total, club) => total + club.players.length, 0) };
 }
 

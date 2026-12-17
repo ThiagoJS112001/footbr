@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { League, MatchEvent, MatchStatistics, Team } from '../../engine/models';
 import { managedRoundMatch } from '../../engine/league/season';
+import { fixturePhase } from '../../engine/league/phases';
 import { liveMatchStatistics } from '../../engine/simulation/simulateMatch';
 import { competitionTeams, cupDay, managedCup } from '../../engine/career/cup';
 import { liveRoundScores, notableRoundEvent, recordedRoundScores, simultaneousCompetitions, type RoundScore } from '../../engine/career/liveRound';
@@ -131,7 +132,6 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const leagueStage = cup ? undefined : league.schedule.find((stage) => stage.round === round);
   const competitionId = cup?.id ?? league.id;
   const competitionName = cup?.name ?? league.name;
-  const phase = cupStage?.name ?? `Rodada ${round}`;
   const day = cup && cupStage ? cupDay(cup, cupStage) : leagueStage?.day;
   const background = useMemo(() => simultaneousCompetitions(careerOf(useGameStore.getState()), day, competitionId),
     [clubs, day, competitionId, state.settings]);
@@ -149,18 +149,26 @@ export function MatchScreen({ league, team }: { league: League; team: Team }) {
   const mainMatches = cupStage?.matches ?? leagueStage?.matches ?? [];
   const primary = live ? liveRoundScores(live) : recordedRoundScores(mainMatches);
   const own = primary.find((match) => isManaged(match, team.id));
+  const leaguePhase = leagueStage && own ? fixturePhase(leagueStage, own) : leagueStage?.phase;
+  const phase = cupStage?.name ?? [
+    leaguePhase, leagueStage?.leg ? leagueStage.leg === 1 ? 'Ida' : 'Volta' : `Rodada ${round}`,
+  ].filter(Boolean).join(' · ');
   const session = live && managedRoundMatch(live, team.id);
   const technical = !!session && paused && session.minute < session.config.minutes;
   const interval = technical && session.minute === 45;
   const currentFilter = filter === 'all' || background.some((group) => group.id === filter) ? filter : '';
   const enabledGroups = background.filter((group) => currentFilter === 'all' || currentFilter === group.id);
   const recorded = new Map([...mainMatches, ...enabledGroups.flatMap(({ matches }) => matches)].map((match) => [match.id, match]));
+  const mainRow = (match: RoundScore) => {
+    const stage = leagueStage?.leg ? fixturePhase(leagueStage, match) : undefined;
+    return { ...match, competition: stage ? `${competitionName} · ${stage}` : competitionName };
+  };
   const mainRows = (currentFilter && currentFilter !== 'all' ? [] : primary.filter(({ id }) => id !== own?.id))
-    .map((match) => ({ ...match, competition: competitionName }));
+    .map(mainRow);
   const opening = live ? Math.min(...Object.values(live.kickoffs)) : undefined;
   const secondaryRows = enabledGroups.flatMap((group) =>
     recordedRoundScores(group.matches, live?.clock, opening).map((match) => ({ ...match, competition: group.name })));
-  const rows = [...(own ? [{ ...own, competition: competitionName }] : []), ...mainRows, ...secondaryRows];
+  const rows = [...(own ? [mainRow(own)] : []), ...mainRows, ...secondaryRows];
   const selected = rows.find((match) => match.id === selectedId) ?? rows[0];
   const selectedGame = live?.games.find((game) => game.id === selected?.id);
   const selectedStats = selected?.status === 'scheduled' ? null : selectedGame ? liveMatchStatistics(selectedGame)

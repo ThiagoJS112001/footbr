@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { countries, fixtureCount, leagueCatalog } from '../../engine/career/leagueCatalog';
+import { countries, editionFixtureCount, leagueCatalog } from '../../engine/career/leagueCatalog';
 import { Brand } from '../components/Brand';
 import { Icon } from '../components/Icon';
 import { useGameStore } from '../store/gameStore';
@@ -17,7 +17,7 @@ export function LeagueSelection() {
   const [selected, setSelected] = useState<string[]>(previous ?? allIds);
   const active = available.filter(({ id }) => selected.includes(id));
   const clubs = active.reduce((total, league) => total + league.participants, 0);
-  const fixtures = active.reduce((total, league) => total + fixtureCount(league), 0);
+  const fixtures = active.reduce((total, league) => total + editionFixtureCount(league, selected), 0);
   const load = fixtures === 0 ? '—' : fixtures <= 1_200 ? 'Leve' : fixtures <= 2_400 ? 'Moderada' : 'Alta';
   return <main className={styles.selection}>
     <header className={styles.selectionTop}><Brand /><button className={styles.textButton} disabled={isAdvancing} onClick={() => navigate('menu')}>← Voltar ao início</button></header>
@@ -33,7 +33,7 @@ export function LeagueSelection() {
         {available.filter((league) => league.country === id).map((league) => <label className={css.league} key={league.id}>
           <input type="checkbox" disabled={isAdvancing} checked={selected.includes(league.id)} onChange={(event) => setSelected(event.target.checked
             ? [...selected, league.id] : selected.filter((value) => value !== league.id))} />
-          <span><strong>{league.country === 'BR' ? `Brasileirão ${league.name}` : league.name}</strong><small>{league.participants} clubes · {league.legs === 1 ? 'Turno único' : 'Ida e volta'}</small></span>
+          <span><strong>{league.country === 'BR' ? `Brasileirão ${league.name}` : league.name}</strong><small>{league.participants} clubes · {league.id === 'BR-D' ? 'Grupos e mata-mata' : league.id === 'BR-C' ? 'Turno único e quadrangulares' : league.id === 'BR-B' && selected.includes('BR-A') ? 'Pontos corridos e playoffs' : league.legs === 1 ? 'Turno único' : 'Ida e volta'}</small></span>
         </label>)}
       </fieldset>)}</div>
       {error && <p role="alert" className={styles.error}>{error}</p>}

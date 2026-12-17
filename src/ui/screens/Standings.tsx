@@ -1,23 +1,69 @@
-import type { League } from '../../engine/models';
+import type { League, LeagueStanding } from '../../engine/models';
 import { useState } from 'react';
 import { getTopScorers } from '../../engine/league';
 import { careerOf, useGameStore } from '../store/gameStore';
 import { ClubMetrics } from '../components/ClubMetrics';
 import { Icon } from '../components/Icon';
 import { StandingsTable } from '../components/StandingsTable';
+import type { StandingZone } from '../components/StandingsTable';
 import { PageHeader } from '../components/PageHeader';
 import { padRound } from '../utils';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
 import { worldLeagues } from '../../engine/career/world';
-import { countryOf, leagueCatalog } from '../../engine/career/leagueCatalog';
+import { countryOf, leagueCatalog, serieBPlayoffs } from '../../engine/career/leagueCatalog';
+import { seasonSeed } from '../../engine/career/career';
+import { projectedContinentalGroups } from '../../engine/career/cup';
+import { groupStandings, leagueComplete, phaseNames, promotedClubs, regularPhaseRounds, serieCLeagueFormat } from '../../engine/league/phases';
+import { LeagueBracket } from '../components/LeagueBracket';
+
+const permanence: StandingZone = { label: 'Permanência', tone: 'neutral' };
+const relegation: StandingZone = { label: 'Rebaixamento', tone: 'relegated' };
+const directPromotion: StandingZone = { label: 'Acesso direto', tone: 'qualified' };
+const playoffZone: StandingZone = { label: 'Zona de playoffs', tone: 'playoff' };
+const playoffPromotion: StandingZone = { label: 'Acesso por playoff', tone: 'qualified' };
+const zoneDots = { qualified: styles.greenDot, relegated: styles.redDot, playoff: styles.yellowDot, neutral: styles.grayDot };
 
 export function Standings({ league: own, selectedTeamId }: { league: League; selectedTeamId: string }) {
   const career = careerOf(useGameStore());
   const { season, settings } = career;
   const [divisionId, setDivisionId] = useState(own.id);
+  const [groupId, setGroupId] = useState('');
   const divisions = worldLeagues(career).sort((a, b) => settings ? leagueCatalog.findIndex((entry) => entry.id === a.id) - leagueCatalog.findIndex((entry) => entry.id === b.id) : a.teams[0].division - b.teams[0].division);
-  const league = divisions.find((item) => item.id === divisionId) ?? own;
+  const league = divisions.find((item) => item.id === divisionId) ?? divisions[0] ?? own;
+  const serieC = serieCLeagueFormat(league);
+  const groups = [...(league.phases && (league.phases.groups.length > 1 || serieC) ? league.phases.groups : []),
+    ...(league.phases?.quadrangulars ?? [])];
+  const group = groups.find((item) => item.id === groupId) ?? groups.find((item) => item.teamIds.includes(selectedTeamId)) ?? groups[0];
+  const quadrangular = !!league.phases?.quadrangulars?.includes(group);
+  const groupTeams = new Set(group?.teamIds);
+  const table = group ? { ...league, teams: league.teams.filter((team) => groupTeams.has(team.id)),
+    standings: groupStandings(league, group, seasonSeed(career), quadrangular) } : league;
+  const playoffPositions = new Set(serieBPlayoffs.pairings.flat().map((index) => index + 1));
+  const confirmedPlayoffs = league.phases?.kind === 'BR-B' && leagueComplete(league);
+  const promotions = new Set(confirmedPlayoffs ? promotedClubs(league) : []);
+  const continental = settings?.pyramidVersion && league.id === 'BR-A' ? projectedContinentalGroups(career) : undefined;
+  const continentalZones = new Map((continental ?? []).flatMap(({ name, teams }): [string, StandingZone][] =>
+    teams.map((id) => [id, { label: `Vaga projetada · ${name}`, tone: 'qualified' }])));
+  const zoneFor = league.phases?.kind === 'BR-B' ? (row: LeagueStanding) => {
+    if (row.position <= serieBPlayoffs.directSpots) return directPromotion;
+    if (row.relegated) return relegation;
+    if (promotions.has(row.teamId)) return playoffPromotion;
+    if (!confirmedPlayoffs && playoffPositions.has(row.position)) return playoffZone;
+    return permanence;
+  } : continental ? (row: LeagueStanding) => {
+    const qualification = continentalZones.get(row.teamId);
+    if (!row.relegated) return qualification ?? permanence;
+    return qualification ? { ...relegation, label: `${relegation.label} · ${qualification.label}` } : relegation;
+  } : undefined;
+  const zoneLegend = league.phases?.kind === 'BR-B' ? [directPromotion, confirmedPlayoffs ? playoffPromotion : playoffZone, permanence, relegation]
+    .filter((zone) => zone !== relegation || league.rules.relegationSpots)
+    : continental ? [...new Map([...continentalZones.values()].map((zone) => [zone.label, zone])).values(), permanence,
+      ...(league.rules.relegationSpots ? [relegation] : [])] : undefined;
+  const groupRounds = group && (quadrangular ? league.schedule.filter((entry) => entry.phase === phaseNames.quadrangulars)
+    : league.schedule.slice(0, regularPhaseRounds(league)));
+  const groupRound = groupRounds && (groupRounds.find((entry) => entry.matches.some((match) => match.status !== 'finished')) ?? groupRounds.at(-1));
+  const clubs = new Map(table.teams.map((team) => [team.id, team.name]));
   const finished = league.schedule.flatMap((round) => round.matches.filter((m) => m.status === 'finished'));
   const round = league.schedule.find((r) => r.matches.some((m) => m.status !== 'finished'))?.round ?? league.schedule.length;
   const goals = finished.reduce((sum, m) => sum + (m.score?.home ?? 0) + (m.score?.away ?? 0), 0);
@@ -34,16 +80,22 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
         <label className={views.divisionPicker}>
           <span className={views.divisionPickerLabel}>{settings ? 'Campeonato' : 'Divisão'}</span>
           <span className={views.divisionPickerControl}>
-            <select value={league.id} onChange={(event) => setDivisionId(event.target.value)}>
+            <select value={league.id} onChange={(event) => { setDivisionId(event.target.value); setGroupId(''); }}>
               {divisions.map((item) => <option key={item.id} value={item.id}>{settings ? `${countryOf(item.teams[0].countryId).name} · ${item.name}` : `Divisão ${item.teams[0].division}`}</option>)}
             </select>
             <Icon name="chevron" size={16} />
           </span>
         </label>
+        {groups.length > 1 && <label className={styles.filterLabel}>Grupo
+          <select value={group?.id} onChange={(event) => setGroupId(event.target.value)}>
+            {groups.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}
+          </select>
+        </label>}
         <span className={styles.pill}><Icon name="cup" size={16} />{league.name}</span>
-        <span className={styles.pill}>Temporada {padRound(season)}</span>
+        <span className={styles.pill}>{league.phases ? `Edição ${league.phases.year}` : `Temporada ${padRound(season)}`}</span>
       </div>
     </PageHeader>
+    {serieC?.provisional && <p role="status" className={styles.notice}>Fases decisivas e critérios de classificação em configuração provisória do FootBR.</p>}
     <ClubMetrics items={[
       { label: 'Rodada', value: `${round} de ${league.schedule.length}`, icon: 'lineup' },
       { label: 'Jogos disputados', value: finished.length, icon: 'calendar' },
@@ -52,18 +104,31 @@ export function Standings({ league: own, selectedTeamId }: { league: League; sel
     ]} />
     <div className={views.split}>
       <section className={`${styles.panel} ${views.surface} ${views.dense} ${views.standings}`}>
-        <div className={styles.panelHeading}><h2><Icon name="cup" />Tabela do campeonato</h2></div>
-        <StandingsTable league={league} selectedTeamId={selectedTeamId} />
+        <div className={styles.panelHeading}><h2><Icon name="cup" />{group ? `Classificação · ${group.id}` : 'Tabela do campeonato'}</h2></div>
+        <StandingsTable league={table} selectedTeamId={selectedTeamId} zoneFor={zoneFor} />
         <div className={styles.panelHeading}><div className={styles.legend}>
-          {(league.rules.promotionSpots > 0 || league.rules.qualificationSpots > 0) && <span><i className={styles.greenDot} />{league.rules.promotionSpots > 0 ? 'Acesso' : 'Classificação continental'}</span>}
-          {league.rules.relegationSpots > 0 && <span><i className={styles.redDot} />Rebaixamento</span>}
+          {zoneLegend ? zoneLegend.map(({ label, tone }) => <span key={label}><i className={zoneDots[tone]} />{label}</span>) : <>
+          {(group?.advance || !group && (league.rules.promotionSpots || league.rules.qualificationSpots)) ? <span><i className={styles.greenDot} />
+            {league.id === 'BR-D' ? 'Classificação para o mata-mata'
+              : group && !quadrangular && serieC?.laterStages ? 'Classificação para os quadrangulares' : group || league.rules.promotionSpots ? 'Acesso' : 'Classificação continental'}</span> : null}
+          {(group ? group.relegate : league.rules.relegationSpots) > 0 && <span><i className={styles.redDot} />Rebaixamento</span>}
+          </>}
         </div></div>
       </section>
       <aside className={views.stack}>
+        {groupRound && <section className={styles.panel}>
+          <div className={styles.panelHeading}><h2><Icon name="calendar" />{group.id} · Rodada {groupRound.round}</h2></div>
+          <ul className={styles.compactList}>{groupRound.matches.filter(({ homeTeamId }) => groupTeams.has(homeTeamId)).map((match) =>
+            <li key={match.id} className={match.homeTeamId === selectedTeamId || match.awayTeamId === selectedTeamId ? styles.ownMatch : undefined}>
+              {clubs.get(match.homeTeamId)} {match.score ? `${match.score.home}–${match.score.away}` : '×'} {clubs.get(match.awayTeamId)}
+            </li>)}</ul>
+          <button className={styles.textButton} onClick={() => useGameStore.getState().navigate('calendar')}>Ver calendário <Icon name="arrow" size={15} /></button>
+        </section>}
         <Ranking key={`goals-${league.id}`} title="Artilharia" unit="gol" entries={getTopScorers(league).map((player) => ({ id: player.playerId, name: player.playerName, value: player.goals }))} />
         <Ranking key={`assists-${league.id}`} title="Assistências" unit="assist." entries={[...assists].sort((a, b) => b[1] - a[1]).map(([id, value]) => ({ id, name: names.get(id) ?? 'Jogador', value }))} />
       </aside>
     </div>
+    {league.phases && <LeagueBracket league={league} selectedTeamId={selectedTeamId} teams={new Map(league.teams.map((team) => [team.id, team]))} />}
   </>;
 }
 

@@ -1,5 +1,6 @@
 import type { InternationalCatalog } from '../engine/career/international';
-import { leagueCatalog, leagueDefinition } from '../engine/career/leagueCatalog';
+import { leagueCatalog, leagueDefinition, legacyLeagueCatalog, pyramidFirstYear, regionalLeagueId } from '../engine/career/leagueCatalog';
+import { regionOfState } from '../engine/career/brazil';
 import { catalogImageUrl, isEditionImage, validateSimulation } from './catalog';
 import type { SimulationConfig } from './catalog';
 
@@ -12,6 +13,7 @@ export interface EditionManifest {
   catalogVersion: number;
   initialSeed: number;
   clubCount: number;
+  regionalClubCount?: number;
   playerCount: number;
   competitions: string[];
   origin: string;
@@ -19,8 +21,10 @@ export interface EditionManifest {
 }
 
 export type EditionCatalog = InternationalCatalog & { edition: EditionManifest };
-export const editionDatabaseVersion = 2;
+export const editionDatabaseVersion = 3;
+export const legacyEditionDatabaseVersion = 2;
 export const editionClubCount = leagueCatalog.reduce((total, league) => total + league.participants, 0);
+export const legacyEditionClubCount = 202;
 export const editionLabel = (edition: EditionManifest) => edition.status === 'provisional' ? `${edition.name} · Catálogo provisório` : edition.name;
 
 const positions = ['GK', 'CB', 'LB', 'RB', 'DM', 'CM', 'AM', 'LW', 'RW', 'ST'];
@@ -43,17 +47,21 @@ export function ageOnDate(birthDate: string, referenceDate: string): number {
   return Number(referenceDate.slice(0, 4)) - Number(birthDate.slice(0, 4)) - Number(referenceDate.slice(5) < birthDate.slice(5));
 }
 
-export function isEditionManifest(value: unknown): value is EditionManifest {
+function editionManifest(value: unknown, catalog: typeof leagueCatalog, count: number): value is EditionManifest {
   if (!record(value)) return false;
   const competitions = value.competitions;
   return value.schemaVersion === 1 && value.id === 'footbr-2027' && text(value.name)
     && (value.status === 'provisional' || value.status === 'official')
     && isCalendarDate(value.referenceDate) && value.referenceDate.startsWith('2027-03-')
     && integer(value.catalogVersion, 1, 1e9) && integer(value.initialSeed, 0, 0xffffffff)
-    && value.clubCount === editionClubCount && integer(value.playerCount, editionClubCount * 18, editionClubCount * 60)
-    && Array.isArray(competitions) && competitions.length === leagueCatalog.length && leagueCatalog.every(({ id }) => competitions.includes(id))
+    && (value.regionalClubCount === undefined || catalog === leagueCatalog && integer(value.regionalClubCount, 4, 160))
+    && value.clubCount === count + Number(value.regionalClubCount ?? 0)
+    && integer(value.playerCount, Number(value.clubCount) * 18, Number(value.clubCount) * 60)
+    && Array.isArray(competitions) && competitions.length === catalog.length && catalog.every(({ id }) => competitions.includes(id))
     && text(value.origin) && (value.license === null || text(value.license));
 }
+export const isEditionManifest = (value: unknown): value is EditionManifest => editionManifest(value, leagueCatalog, editionClubCount);
+export const isLegacyEditionManifest = (value: unknown): value is EditionManifest => editionManifest(value, legacyLeagueCatalog, legacyEditionClubCount);
 
 export function editionCatalogErrors(value: unknown, assetExists?: (path: string) => boolean): string[] {
   if (!record(value)) return ['Catálogo local inválido.'];
@@ -91,7 +99,10 @@ export function editionCatalogErrors(value: unknown, assetExists?: (path: string
   };
 
   for (const entry of value.leagues) {
-    const definition = record(entry) && typeof entry.leagueId === 'string' ? leagueDefinition(entry.leagueId) : undefined;
+    const regional = record(entry) && entry.leagueId === regionalLeagueId;
+    const definition = regional && manifest?.regionalClubCount
+      ? { id: regionalLeagueId, country: 'BR', participants: manifest.regionalClubCount }
+      : record(entry) && typeof entry.leagueId === 'string' ? leagueDefinition(entry.leagueId) : undefined;
     if (!record(entry) || !definition || !integer(entry.year, 1900, 2200) || !Array.isArray(entry.clubs)) {
       errors.push(`Competição inválida: ${record(entry) ? String(entry.leagueId) : 'sem ID'}.`);
       continue;
@@ -99,6 +110,7 @@ export function editionCatalogErrors(value: unknown, assetExists?: (path: string
     if (leagues.has(definition.id)) errors.push(`Competição duplicada: ${definition.id}.`);
     leagues.add(definition.id);
     if (entry.clubs.length !== definition.participants) errors.push(`${definition.id}: esperados ${definition.participants} clubes, recebidos ${entry.clubs.length}.`);
+    if (definition.country === 'BR' && entry.year !== pyramidFirstYear) errors.push(`${definition.id}: a base brasileira deve corresponder à temporada de ${pyramidFirstYear}.`);
     for (const club of entry.clubs) {
       if (!record(club) || !id(club.id) || !text(club.name) || !Array.isArray(club.players)) {
         errors.push(`${definition.id}: clube com ID, nome ou elenco inválido.`);
@@ -115,6 +127,9 @@ export function editionCatalogErrors(value: unknown, assetExists?: (path: string
       }
       if (manifest?.status === 'official' && (club.provider === 'demo' || club.rosterKind !== 'current')) {
         errors.push(`${club.id}: a edição oficial exige um elenco confirmado na data de corte.`);
+      }
+      if (definition.country === 'BR' && (!text(club.state) || !regionOfState(club.state) || club.region !== regionOfState(club.state))) {
+        errors.push(`${club.id}: informe a UF e a região brasileira correspondentes.`);
       }
       const country = typeof club.country === 'string' && countryIds.get(club.country.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase());
       if (country && country !== definition.country) errors.push(`${club.id}: país ${club.country} incompatível com ${definition.id}.`);
@@ -154,6 +169,7 @@ export function editionCatalogErrors(value: unknown, assetExists?: (path: string
     }
   }
   for (const { id } of leagueCatalog) if (!leagues.has(id)) errors.push(`Competição ausente: ${id}.`);
+  if (manifest?.regionalClubCount && !leagues.has(regionalLeagueId)) errors.push(`Grupo de clubes ausente: ${regionalLeagueId}.`);
   if (!record(value.assignments)) errors.push('Os vínculos de transferências e empréstimos devem ser registrados em assignments.');
   else for (const [player, club] of Object.entries(value.assignments)) {
     if (!players.has(player) || players.get(player) !== club) errors.push(`Vínculo não resolvido no corte: ${player} → ${String(club)}.`);

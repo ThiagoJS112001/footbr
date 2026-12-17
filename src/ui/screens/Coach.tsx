@@ -22,7 +22,8 @@ import views from './ClubViews.module.css';
 
 const tabs = ['Minha Trajetória', 'Mercado de Técnicos', 'Vida do Treinador'] as const;
 const exits = { performance: 'Demissão por desempenho', discipline: 'Demissão disciplinar', transfer: 'Mudança de clube' };
-const movements = { promotion: 'Acesso', relegation: 'Rebaixamento' };
+const movements = { promotion: 'Acesso', relegation: 'Rebaixamento',
+  'national-qualification': 'Vaga na Série D', 'national-seat-lost': 'Fora das divisões nacionais' };
 
 export function CoachScreen() {
   const state = useGameStore();

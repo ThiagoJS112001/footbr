@@ -4,7 +4,7 @@ import { maxReserves } from '../league/lineup';
 import { completeRoundSession, finishRound, startRound } from '../league/season';
 import type { RoundSession } from '../league/season';
 import type { Career } from './career';
-import { nextSeason, seasonSeed, settleLeagueRound, settleRound } from './career';
+import { localWeeklyAccounts, nextSeason, seasonSeed, settleLeagueRound, settleRound } from './career';
 import { allCups, competitionTeams, dueCupRound, finishCupRound, managedCup, resolveBackgroundCup, startCupRound } from './cup';
 import { boardReviewDue, evaluateBoard } from './board';
 import { processAiMarket } from './market';
@@ -17,6 +17,9 @@ import { sponsorWeekly } from './sponsors';
 import { captureAwardsContext, completeSeasonAwards, noteManagedCoach } from './awards';
 import { advanceCalendar, nextManagedDate } from './internationalCalendar';
 import { simulationConfig } from '../simulation/config';
+import { seasonDays } from './leagueCatalog';
+import { isLocalClub } from './brazil';
+import { fixturePhase, leagueComplete, regularPhaseRounds } from '../league/phases';
 
 export const cupKinds = ['state', 'cup', 'continental', 'continental-secondary'] as const;
 export type Competition = 'league' | typeof cupKinds[number];
@@ -28,14 +31,16 @@ export function nextCupEvent(career: Career) {
   }
 }
 export const nextCompetition = (career: Career): Competition => nextCupEvent(career)?.kind ?? 'league';
-export const seasonComplete = (career: Career) => worldLeagues(career).every((league) => league.schedule.every((round) => round.matches.every((match) => match.status === 'finished')))
-  && allCups(career).every((cup) => cup.status === 'deferred' || !!cup.championId);
+export const seasonComplete = (career: Career) => worldLeagues(career).every(leagueComplete)
+  && allCups(career).every((cup) => cup.status === 'deferred' || !!cup.championId)
+  && (!career.settings?.pyramidVersion || career.settings.day === seasonDays - 1);
 
 export function nextManagedMatch(career: Career) {
   const date = career.settings ? nextManagedDate(career) : undefined;
   const cup = date?.cup ? { cup: date.cup, round: date.round, kind: cupKinds.find((kind) => managedCup(career, kind)?.id === date.cup!.id)! }
     : nextCupEvent(career);
-  const round = date?.round ?? cup?.round ?? career.league.schedule.find((stage) => stage.matches.some((match) => match.status !== 'finished'));
+  const round = date?.round ?? cup?.round ?? (career.settings?.pyramidVersion ? undefined
+    : career.league.schedule.find((stage) => stage.matches.some((match) => match.status !== 'finished')));
   const teamId = career.selectedTeamId;
   const match = round?.matches.find((item) => item.status !== 'finished' && (item.homeTeamId === teamId || item.awayTeamId === teamId));
   const opponentId = match && (match.homeTeamId === teamId ? match.awayTeamId : match.homeTeamId);
@@ -51,7 +56,7 @@ export function upcomingDecision(career: Career): string | null {
   const { cup, round, opponentId } = nextManagedMatch(career);
   if (opponentId && rivalryBetween(career, career.selectedTeamId!, opponentId)) return 'Clássico à frente. Prepare a escalação.';
   if (cup) return `Próximo compromisso pela ${cup.cup.name}. Prepare a escalação.`;
-  if (round && boardReviewDue(career, round.round)) return `A Diretoria avalia seu trabalho após a rodada ${round.round}.`;
+  if (round && round.round <= regularPhaseRounds(career.league) && boardReviewDue(career, round.round)) return `A Diretoria avalia seu trabalho após a rodada ${round.round}.`;
   return null;
 }
 export function hasLineupAbsences(career: Career): boolean {
@@ -105,15 +110,19 @@ export function finishCareerEvent(career: Career, competition: Competition, sess
   const matches = stage?.matches ?? next.league.schedule.find((r) => r.round === session.round)!.matches;
   const match = matches.find((m) => m.homeTeamId === career.selectedTeamId || m.awayTeamId === career.selectedTeamId);
   if (career.settings && match) next = recordMatchStories(career, next, match, competition === 'league' ? 'league' : 'cup', session.round);
-  const leagueTitle = career.settings && competition === 'league' && session.round === next.league.schedule.length
+  const titleRound = next.league.phases?.kind === 'BR-B' ? next.league.phases.groupRounds : next.league.schedule.length;
+  const leagueTitle = career.settings && competition === 'league' && session.round === titleRound
     && next.league.standings[0].teamId === career.selectedTeamId ? next.league.name : undefined;
   next = recordCoachMatch(next, match, leagueTitle ?? cupTitlesEarned(career, next));
-  if (competition === 'league') next = evaluateBoard(progressCoach(career, next), session.round);
+  if (competition === 'league' && session.round <= regularPhaseRounds(next.league)) next = evaluateBoard(progressCoach(career, next), session.round);
   const team = ownTeam(next);
   const row = next.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
   const name = (id: string) => competitionTeams(next).find((t) => t.id === id)!.name;
   const result = match ? `${name(match.homeTeamId)} ${match.score!.home}–${match.score!.away} ${name(match.awayTeamId)}${match.penalties ? ` (pênaltis ${match.penalties.home}–${match.penalties.away})` : ''}` : 'Seu clube folgou nesta rodada.';
-  const title = stage ? (cup!.weeks ? cup!.name + ' · ' + stage.name : stage.name) : `Rodada ${session.round}`;
+  const leagueRound = competition === 'league' ? next.league.schedule[session.round - 1] : undefined;
+  const phase = leagueRound && match ? fixturePhase(leagueRound, match) : undefined;
+  const title = stage ? (cup!.weeks ? cup!.name + ' · ' + stage.name : stage.name)
+    : phase ? `${phase} · ${leagueRound?.leg === 1 ? 'Ida' : leagueRound?.leg === 2 ? 'Volta' : `Rodada ${session.round}`}` : `Rodada ${session.round}`;
   const summary = { competition, round: session.round, teamId: team.id, title, result, position: row.position, positionChange: previous.position - row.position, points: row.points,
     moneyChange: team.budget - beforeBalance, absences: team.squad.filter((p) => p.injury || p.discipline.suspendedMatches).map((p) => `${p.name}: ${p.injury ? `${p.injury.remainingDays} dias de lesão` : `${p.discipline.suspendedMatches} jogo(s) de suspensão`}`), notes: match ? matchInsights(match, team.id) : [] };
   return completeSeasonAwards({ ...next, lineup: next.systems.board.status === 'dismissed' ? null : career.lineup, systems: { ...next.systems, lastSummary: summary }, news: [`${title}: ${result}`, ...next.news].slice(0, 20) });
@@ -163,7 +172,8 @@ export function financeForecast(career: Career) {
   const operating = entries.filter((e) => e.description !== coachSalaryExpense && /Bilheteria líquida|Patrocínio semanal|Salários|Manutenção|Juros/.test(e.description))
     .reduce((s, e) => s + e.amount, 0);
   const coachWeekly = career.systems.board.status === 'active' ? coachOf(career).salary : 0;
-  const weekly = (paidWeeks ? operating / paidWeeks : sponsorWeekly(career, team) + team.stadium.capacity * .7 * team.stadium.ticketPrice * .2 / 2
+  const weekly = (isLocalClub(team) ? localWeeklyAccounts(career, team).reduce((sum, [, amount]) => sum + amount, 0)
+    : paidWeeks ? operating / paidWeeks : sponsorWeekly(career, team) + team.stadium.capacity * .7 * team.stadium.ticketPrice * .2 / 2
     - team.payroll / 4 - team.stadium.capacity * 1.8) - coachWeekly;
   const salaryReserve = team.payroll * 2 + coachWeekly * 8;
   return { weekly: Math.round(weekly), fourWeeks: Math.round(team.budget + weekly * 4), coachWeekly, salaryReserve,

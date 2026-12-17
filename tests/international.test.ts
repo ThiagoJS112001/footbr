@@ -3,7 +3,7 @@ import { buyPlayer, askingPrice, nextSeason, createCareer, seasonSeed } from '..
 import { createSystems } from '../src/engine/career/bootstrap';
 import { createInternationalCareer } from '../src/engine/career/international';
 import { advanceCalendar } from '../src/engine/career/internationalCalendar';
-import { careerDate, leagueCatalog, seasonDays } from '../src/engine/career/leagueCatalog';
+import { careerDate, legacyLeagueCatalog, seasonDays } from '../src/engine/career/leagueCatalog';
 import { availableJobs, takeJob } from '../src/engine/career/board';
 import { coachOf, setCoach, careerWeek } from '../src/engine/career/coach';
 import { allCups, cupDay } from '../src/engine/career/cup';
@@ -23,7 +23,7 @@ function managed(draft: Career): Career {
 }
 
 const reload = (career: Career) => decodeSave(encodeSave({ career, progress: null, lastRound: null })).career;
-const leagueIds = leagueCatalog.map((entry) => entry.id);
+const leagueIds = legacyLeagueCatalog.map((entry) => entry.id);
 
 function assertCalendar(career: Career) {
   const played = new Set<string>();

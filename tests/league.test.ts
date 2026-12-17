@@ -95,6 +95,26 @@ describe('classificação e desempates', () => {
     league.teams.reverse();
     expect(order(42)).toEqual(expected);
   });
+
+  it('prioriza pontos no confronto direto da Série A e usa cartões quando empatam três clubes', () => {
+    const league = manualLeague([
+      ['A', 'B', 1, 0], ['B', 'A', 0, 0], ['A', 'D', 0, 1], ['B', 'E', 1, 0],
+    ]);
+    league.rules.tableTiebreak = 'head-to-head-points';
+    league.schedule[0].matches[0].events.push({ type: 'card', card: 'red', playerId: 'A-1', teamId: 'A', minute: 9 });
+    expect(calculateStandings(league, 42).slice(0, 2).map(({ teamId }) => teamId)).toEqual(['A', 'B']);
+    league.rules.tableTiebreak = 'cards';
+    expect(calculateStandings(league, 42).slice(0, 2).map(({ teamId }) => teamId)).toEqual(['B', 'A']);
+    const triple = manualLeague([
+      ['A', 'B', 1, 0], ['B', 'C', 2, 0], ['C', 'A', 3, 0],
+      ['A', 'D', 3, 0], ['B', 'D', 2, 0], ['C', 'D', 1, 0],
+      ['A', 'E', 0, 1], ['B', 'E', 0, 3], ['C', 'E', 0, 2],
+    ]);
+    triple.rules.tableTiebreak = 'head-to-head-points';
+    triple.schedule[0].matches[0].events.push({ type: 'card', card: 'red', playerId: 'A-1', teamId: 'A', minute: 12 });
+    triple.schedule[0].matches[1].events.push({ type: 'card', card: 'yellow', playerId: 'B-1', teamId: 'B', minute: 28 });
+    expect(calculateStandings(triple, 42).map(({ teamId }) => teamId).filter((id) => ['A', 'B', 'C'].includes(id))).toEqual(['C', 'B', 'A']);
+  });
 });
 
 describe('escalação automática', () => {

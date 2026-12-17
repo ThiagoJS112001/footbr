@@ -11,11 +11,11 @@ import { askingPrice, buyPlayer, nextSeason } from '../src/engine/career/career'
 import { coachOf, setCoach } from '../src/engine/career/coach';
 import { createInternationalCareer } from '../src/engine/career/international';
 import { advanceCalendar } from '../src/engine/career/internationalCalendar';
-import { defaultStartDate, leagueCatalog, seasonDays } from '../src/engine/career/leagueCatalog';
+import { editionFixtureCount, leagueCatalog, pyramidStartDate, regionalLeagueId, seasonDays } from '../src/engine/career/leagueCatalog';
 import { canSell, signingInterest } from '../src/engine/career/market';
 import { seasonComplete } from '../src/engine/career/progression';
 import { prepareAiSponsors, signSponsor } from '../src/engine/career/sponsors';
-import { allWorldLeagues, ownTeam, replaceTeams, worldLeagues, worldTeams } from '../src/engine/career/world';
+import { allWorldLeagues, ownTeam, replaceTeams, worldTeams } from '../src/engine/career/world';
 import type { Career } from '../src/engine/career/career';
 import { decodeSave, encodeSave } from '../src/engine/save/save';
 import { createAppServer } from '../server/http';
@@ -38,12 +38,32 @@ it('carrega o catálogo empacotado e as imagens locais sem chamar API', async ()
   const catalog = await loadFootbr2027();
   expect(editionCatalogErrors(catalog, assetExists)).toEqual([]);
   const career = createInternationalCareer(42, ids, catalog);
-  expect(career.source?.edition).toMatchObject({ status: 'provisional', clubCount: 202, playerCount: 5050 });
-  expect(career.settings).toMatchObject({ startDate: defaultStartDate, databaseVersion: editionDatabaseVersion, day: 0 });
-  expect(allWorldLeagues(career).map(({ id, teams }) => [id, teams.length])).toEqual(leagueCatalog.map(({ id, participants }) => [id, participants]));
-  expect(worldLeagues(career).reduce((sum, league) => sum + league.schedule.flatMap(({ matches }) => matches).length, 0)).toBe(3576);
+  expect(career.source?.edition).toMatchObject({ status: 'provisional', clubCount: 302, playerCount: 7550 });
+  expect(career.settings).toMatchObject({ startDate: pyramidStartDate, databaseVersion: editionDatabaseVersion, day: 0 });
+  expect(allWorldLeagues(career).filter(({ id }) => id !== regionalLeagueId).map(({ id, teams }) => [id, teams.length]))
+    .toEqual(leagueCatalog.map(({ id, participants }) => [id, participants]));
+  expect(leagueCatalog.reduce((total, definition) => total + editionFixtureCount(definition, ids), 0)).toBe(4112);
   expect(worldTeams(career).every((club) => club.leagueId && club.squad.every((player) => player.currentTeamId === club.id))).toBe(true);
   expect(request).not.toHaveBeenCalled();
+});
+
+it('preserva clubes e elencos empacotados fora das divisões nacionais no save', async () => {
+  const catalog = structuredClone(await loadFootbr2027());
+  const clubs = catalog.leagues.find(({ leagueId }) => leagueId === 'BR-D')!.clubs.slice(0, 4).map((club) => ({
+    ...club, id: `regional-${club.id}`, externalId: club.externalId + 10_000,
+    players: club.players.map((player) => ({ ...player, id: `regional-${player.id}`, externalId: player.externalId + 1_000_000 })),
+  }));
+  catalog.leagues.push({ leagueId: regionalLeagueId, year: 2027, clubs });
+  catalog.edition.regionalClubCount = clubs.length;
+  catalog.edition.clubCount += clubs.length;
+  catalog.edition.playerCount += clubs.reduce((sum, club) => sum + club.players.length, 0);
+  expect(editionCatalogErrors(catalog)).toEqual([]);
+  const career = reload(managed(createInternationalCareer(42, ['BR-D'], catalog)));
+  const reserves = allWorldLeagues(career).find(({ id }) => id === regionalLeagueId)!;
+  expect(reserves.schedule).toEqual([]);
+  expect(reserves.teams.map((club) => club.identity?.catalogId)).toEqual(clubs.map(({ id }) => id));
+  expect(reserves.teams[0].squad.map((player) => player.identity?.catalogId)).toEqual(clubs[0].players.map(({ id }) => id));
+  expect(career.settings!.activeLeagueIds).toEqual(['BR-D']);
 });
 
 it('serve um escudo empacotado mesmo quando o SQLite de importação está indisponível', async () => {
@@ -134,7 +154,7 @@ it('negocia com clube estrangeiro, muda de país e preserva o catálogo e a orig
   expect(moved.systems.transfers.some(({ playerId }) => playerId === player.id)).toBe(true);
 });
 
-it('preserva cinco temporadas e a leitura v3 anterior com a mesma versão de calendário', async () => {
+it('preserva cinco temporadas internacionais e a leitura v3 anterior', async () => {
   const catalog = await loadFootbr2027();
   let career = managed(createInternationalCareer(2026, ids, catalog));
   const young = worldTeams(career).flatMap((club) => club.squad).find(({ age }) => age === 18)!;
@@ -146,7 +166,7 @@ it('preserva cinco temporadas e a leitura v3 anterior com a mesma versão de cal
   const restored = reload(career);
   expect(restored.season).toBe(6);
   expect(restored.source?.edition).toEqual(catalog.edition);
-  expect(restored.systems.calendarHistory?.filter(({ id }) => ids.includes(id))).toHaveLength(50);
+  expect(restored.systems.calendarHistory?.filter(({ id }) => ids.includes(id))).toHaveLength(55);
   const players = worldTeams(restored).flatMap((club) => club.squad);
   expect(new Set(players.map(({ id }) => id)).size).toBe(players.length);
   expect(players.find(({ id }) => id === young.id)?.age).toBe(23);

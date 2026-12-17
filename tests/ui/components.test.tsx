@@ -147,7 +147,7 @@ describe('componentes da interface', () => {
     expect(screen.queryByRole('button', { name: 'Editor de clubes e elencos' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Saves locais' })).not.toBeInTheDocument();
     const randomSeed = vi.spyOn(crypto, 'getRandomValues').mockReturnValueOnce(Uint32Array.of(42));
-    await user.click(screen.getByRole('button', { name: 'Novo jogo' }));
+    act(() => useGameStore.getState().startNewGame());
     randomSeed.mockRestore();
     expect(screen.queryByRole('combobox', { name: /Liga|País/ })).not.toBeInTheDocument();
     const divisionNav = within(screen.getByRole('navigation', { name: 'Divisões' }));

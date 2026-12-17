@@ -2,6 +2,7 @@ import type { League, LeagueStanding } from '../models/League.ts';
 import type { Match } from '../models/Match.ts';
 import { createRng, randomInt } from '../generators/random.ts';
 import { leagueConfig } from './config.ts';
+import type { TableTiebreak } from '../career/leagueCatalog.ts';
 
 function emptyStanding(teamId: string): LeagueStanding {
   return { teamId, played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0, position: 0, qualified: false, relegated: false };
@@ -28,14 +29,26 @@ function accumulate(rows: Map<string, LeagueStanding>, matches: readonly Match[]
   for (const row of rows.values()) row.goalDifference = row.goalsFor - row.goalsAgainst;
 }
 
-/** Confronto direto é uma minitabela entre todos os clubes empatados. */
-export function calculateStandings(league: League, seed: number): LeagueStanding[] {
+interface StandingsOptions {
+  mode?: TableTiebreak;
+  round?: readonly Match[];
+  cards?: false;
+}
+
+export function calculateStandings(league: League, seed: number, options: StandingsOptions = {}): LeagueStanding[] {
   const tiebreaks = league.rules.tiebreaks ?? ['wins', 'goalDifference', 'goalsFor'] as const;
-  const primaryOrder = (a: LeagueStanding, b: LeagueStanding) => b.points - a.points || tiebreaks.map((key) => b[key] - a[key]).find(Boolean) || 0;
+  const mode = options.mode ?? league.rules.tableTiebreak;
+  const primaryOrder = (a: LeagueStanding, b: LeagueStanding) => {
+    if (a.points !== b.points) return b.points - a.points;
+    for (const key of tiebreaks) if (a[key] !== b[key]) return b[key] - a[key];
+    return 0;
+  };
   const rng = createRng(seed);
-  const matches = league.schedule.flatMap((round) => round.matches);
-  const rows = new Map(league.teams.map((team) => [team.id, emptyStanding(team.id)]));
-  accumulate(rows, matches);
+  let finishedMatches: Match[] | undefined;
+  const matches = () => finishedMatches ??= league.schedule.flatMap((round) => round.matches.filter(({ status }) => status === 'finished'));
+  const previous = new Map(options.round ? league.standings.map((row) => [row.teamId, row]) : []);
+  const rows = new Map(league.teams.map(({ id }) => [id, previous.has(id) ? { ...previous.get(id)! } : emptyStanding(id)]));
+  accumulate(rows, options.round ?? matches());
   const lottery = [...rows.keys()].sort();
   for (let index = lottery.length - 1; index > 0; index--) {
     const other = randomInt(rng, 0, index);
@@ -44,6 +57,7 @@ export function calculateStandings(league: League, seed: number): LeagueStanding
   const lotteryRank = new Map(lottery.map((id, index) => [id, index]));
   const sorted = [...rows.values()].sort(primaryOrder);
   const result: LeagueStanding[] = [];
+  let cards: Map<string, { red: number; yellow: number }> | undefined;
   for (let start = 0; start < sorted.length;) {
     let end = start + 1;
     while (end < sorted.length && primaryOrder(sorted[start], sorted[end]) === 0) end++;
@@ -54,11 +68,24 @@ export function calculateStandings(league: League, seed: number): LeagueStanding
     }
     const group = sorted.slice(start, end);
     const miniTable = new Map(group.map((row) => [row.teamId, emptyStanding(row.teamId)]));
-    accumulate(miniTable, matches);
+    const compareHeadToHead = !mode || mode !== 'cards' && group.length === 2;
+    if (compareHeadToHead) accumulate(miniTable, matches());
+    if (mode && options.cards !== false && !cards) {
+      cards = new Map();
+      for (const match of matches()) for (const event of match.events) {
+        if (event.type !== 'card') continue;
+        const count = cards.get(event.teamId) ?? { red: 0, yellow: 0 };
+        count[event.card]++;
+        cards.set(event.teamId, count);
+      }
+    }
     group.sort((a, b) => {
       const h2hA = miniTable.get(a.teamId)!;
       const h2hB = miniTable.get(b.teamId)!;
-      return h2hB.points - h2hA.points || h2hB.goalDifference - h2hA.goalDifference || h2hB.goalsFor - h2hA.goalsFor
+      const headToHead = (mode === 'head-to-head-goals' ? 0 : h2hB.points - h2hA.points)
+        || h2hB.goalDifference - h2hA.goalDifference || (!mode ? h2hB.goalsFor - h2hA.goalsFor : 0);
+      return headToHead || (cards?.get(a.teamId)?.red ?? 0) - (cards?.get(b.teamId)?.red ?? 0)
+        || (cards?.get(a.teamId)?.yellow ?? 0) - (cards?.get(b.teamId)?.yellow ?? 0)
         || lotteryRank.get(a.teamId)! - lotteryRank.get(b.teamId)!;
     });
     result.push(...group);

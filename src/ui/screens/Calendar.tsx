@@ -14,9 +14,12 @@ import { CupBracket } from './Cup';
 import { AwardArchive } from './Awards';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
-import { countries, careerDate, leagueDefinition } from '../../engine/career/leagueCatalog';
+import { competitionYear, countries, careerDate, leagueDefinition, regionalLeagueId } from '../../engine/career/leagueCatalog';
 import { activeTeams, worldLeagues } from '../../engine/career/world';
 import { cupDay } from '../../engine/career/cup';
+import { groupStandings, phaseNames, regularPhaseRounds, serieCLeagueFormat } from '../../engine/league/phases';
+import { seasonSeed } from '../../engine/career/career';
+import { LeagueBracket } from '../components/LeagueBracket';
 
 const calendarViews = [
   { label: 'Próximos jogos', icon: 'calendar' },
@@ -37,10 +40,19 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
   const [country, setCountry] = useState('all');
   const [club, setClub] = useState('mine');
   const [edition, setEdition] = useState<number | null>(null);
+  const [group, setGroup] = useState('all');
   const season = edition ?? career.season;
   const archived = season !== career.season;
   const archive = (career.systems.calendarHistory ?? []).filter((entry) => entry.season === season);
   const divisions = career.settings ? worldLeagues(career) : [league];
+  const selectedLeague = archived ? undefined : divisions.find(({ id }) => id === competitionId);
+  const groups = [...(selectedLeague?.phases?.groups ?? []), ...(selectedLeague?.phases?.quadrangulars ?? [])];
+  const groupFilter = groups.find(({ id }) => id === group);
+  const groupIds = groupFilter && new Set(groupFilter.teamIds);
+  const groupIsQuadrangular = groupFilter && selectedLeague?.phases?.quadrangulars?.includes(groupFilter);
+  const ownGroup = league.phases?.groups.length && league.phases.groups.length > 1
+    ? league.phases.groups.find(({ teamIds }) => teamIds.includes(selectedTeamId)) : undefined;
+  const compactTable = ownGroup ? { ...league, standings: groupStandings(league, ownGroup, seasonSeed(career)) } : league;
   const stateCup = managedCup(career, 'state');
   const cups = allCups(career).filter((cup) => career.settings ? cup.status === 'active' : !career.systems.stateCups?.includes(cup) || cup === stateCup);
   const selectedCup = archived ? undefined : cups.find((cup) => cup.id === competitionId);
@@ -56,9 +68,13 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
   const isOwn = (match: Match) => match.homeTeamId === selectedTeamId || match.awayTeamId === selectedTeamId;
   const visible = (match: Match) => career.settings ? club === 'all' || (club === 'mine' ? isOwn(match) : match.homeTeamId === club || match.awayTeamId === club) : !onlyMine || isOwn(match);
   const leagueRounds = divisions.flatMap((division) => division.schedule.map((round) => ({
-    key: `${division.id}-${round.round}`, week: round.round, dayOffset: 1, day: round.day, title: `Rodada ${padRound(round.round)}`, name: division.name,
-    matches: round.matches, cup: false, id: division.id, country: division.teams[0].countryId,
-    turn: leagueDefinition(division.competitionId)?.legs === 1 ? 'TURNO ÚNICO' : round.round <= division.schedule.length / 2 ? 'TURNO' : 'RETURNO',
+    key: `${division.id}-${round.round}`, week: round.round, dayOffset: 1, day: round.day,
+    title: round.phase ? `${round.phase}${round.phase === phaseNames.semifinals && division.id === 'BR-D' ? ' e playoffs' : ''} · ${round.leg ? round.leg === 1 ? 'Ida' : 'Volta' : `Rodada ${padRound(round.round)}`}` : `Rodada ${padRound(round.round)}`, name: division.name,
+    matches: division === selectedLeague && groupIds ? (groupIsQuadrangular ? round.phase === phaseNames.quadrangulars
+      : round.round <= regularPhaseRounds(division)) ? round.matches.filter(({ homeTeamId }) => groupIds.has(homeTeamId)) : [] : round.matches,
+    cup: false, id: division.id, country: division.teams[0].countryId,
+    turn: round.round <= regularPhaseRounds(division) && leagueDefinition(division.competitionId)?.legs === 1
+      ? 'TURNO ÚNICO' : round.round <= regularPhaseRounds(division) / 2 ? 'TURNO' : 'RETURNO',
   })));
   const cupRounds = cups.flatMap((cup) => cup.rounds.map((round) => ({
     key: `${cup.id}-${round.round}`, week: round.afterRound, dayOffset: 5, day: career.settings ? cupDay(cup, round) : undefined, title: round.name, name: cup.name,
@@ -66,8 +82,9 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
   })));
   const archivedRounds = archive.flatMap((entry) => entry.rounds.map((round) => ({
     key: `${entry.id}-${round.round}`, id: entry.id, day: round.day, week: round.round, dayOffset: 0, title: round.title, name: entry.name, country: entry.country,
-    cup: !leagueDefinition(entry.id), turn: '', matches: round.scores.map(([homeTeamId, awayTeamId, home, away], index): Match => ({
+    cup: !leagueDefinition(entry.id), turn: '', matches: round.scores.map(([homeTeamId, awayTeamId, home, away, winnerTeamId, penaltiesHome, penaltiesAway], index): Match => ({
       id: `${entry.id}-${round.round}-${index}`, homeTeamId, awayTeamId, score: { home, away }, status: 'finished', events: [], statistics: null, homeLineup: null, awayLineup: null,
+      winnerTeamId, penalties: penaltiesHome !== undefined && penaltiesAway !== undefined ? { home: penaltiesHome, away: penaltiesAway } : undefined,
     })),
   })));
   const rounds = (archived ? archivedRounds : [...leagueRounds, ...cupRounds]).filter((round) => (competitionId === 'all' || round.id === competitionId)
@@ -111,7 +128,8 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
     <div className={views.calendarControls}>
       {career.settings && view !== 'Premiações' && <>
         <label className={styles.filterLabel}>Temporada<select value={season} onChange={(event) => { const value = Number(event.target.value); setEdition(value === career.season ? null : value); setCompetitionId('all'); setResultLimit(10); setRoundLimit(16); setView(value === career.season ? 'Próximos jogos' : 'Resultados'); }}>
-          {[...new Set([career.season, ...(career.systems.calendarHistory ?? []).map((item) => item.season)])].sort((a, b) => b - a).map((year) => <option key={year} value={year}>Temporada {year}</option>)}
+          {[...new Set([career.season, ...(career.systems.calendarHistory ?? []).map((item) => item.season)])].sort((a, b) => b - a).map((year) =>
+            <option key={year} value={year}>{competitionYear(career.settings!, year) ? `Edição ${competitionYear(career.settings!, year)}` : `Temporada ${year}`}</option>)}
         </select></label>
         <label className={styles.filterLabel}>País<select value={country} onChange={(event) => { setCountry(event.target.value); setCompetitionId('all'); setClub('all'); setResultLimit(10); setRoundLimit(16); }}>
           <option value="all">Todos os países</option>{Object.entries(countries).filter(([id]) => divisions.some((division) => division.teams[0].countryId === id)).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}
@@ -124,10 +142,16 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
         </select></label>
       </>}
       {view !== 'Premiações' && <label className={styles.filterLabel}>Competição
-        <span className={views.competitionPicker}><Icon name="cup" size={19} /><select value={competitionId} onChange={(event) => { setCompetitionId(event.target.value); if (career.settings && event.target.value !== 'all') setClub('all'); setResultLimit(10); setRoundLimit(16); }}>
+        <span className={views.competitionPicker}><Icon name="cup" size={19} /><select value={competitionId} onChange={(event) => { setCompetitionId(event.target.value); setGroup('all'); if (career.settings && event.target.value !== 'all') setClub('all'); setResultLimit(10); setRoundLimit(16); }}>
           <option value="all">Todas as competições</option>
           {options.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></span>
+      </label>}
+      {groups.length > 1 && view !== 'Premiações' && <label className={styles.filterLabel}>Grupo
+        <select value={group} onChange={(event) => { setGroup(event.target.value); setResultLimit(10); setRoundLimit(16); }}>
+          <option value="all">Todos os grupos e fases</option>
+          {groups.map(({ id }) => <option key={id} value={id}>{id}</option>)}
+        </select>
       </label>}
       {!career.settings && view !== 'Premiações' && !(selectedCup && view === 'Por rodada') && <label className={styles.filterLabel}>Exibir jogos
         <select value={onlyMine ? 'mine' : 'all'} onChange={(event) => useUiStore.setState({ calendarOnlyMine: event.target.value === 'mine' })}>
@@ -141,6 +165,9 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
     </div>
     {view === 'Premiações' ? <AwardArchive career={career} /> : <div className={`${views.split} ${views.calendarLayout}`}>
       <div className={views.stack}>
+        {selectedLeague && serieCLeagueFormat(selectedLeague)?.provisional && <p role="status" className={styles.notice}>Configuração provisória da Série C no FootBR.</p>}
+        {selectedLeague?.phases && !groupFilter && (view === 'Por rodada' || selectedLeague.id === 'BR-B')
+          && <LeagueBracket league={selectedLeague} selectedTeamId={selectedTeamId} teams={teams} />}
         {view === 'Por rodada' ? selectedCup && (!career.settings || club === 'all') ? (
           <section aria-label={selectedCup.name} className={views.stack}><CupBracket career={career} cup={selectedCup} /></section>
         ) : (
@@ -166,10 +193,10 @@ export function Calendar({ league, selectedTeamId, currentRound }: { league: Lea
         </Panel>}
       </div>
       <aside className={views.stack}>
-        <Panel title={league.name} icon="cup" className={`${views.surface} ${views.calendarStandings} ${views.dense}`}
+        {league.id !== regionalLeagueId && <Panel title={ownGroup ? `${league.name} · ${ownGroup.id}` : league.name} icon="cup" className={`${views.surface} ${views.calendarStandings} ${views.dense}`}
           action={<button className={styles.textButton} onClick={() => state.navigate('standings')}>Ver classificação <Icon name="arrow" size={15} /></button>}>
-          <StandingsTable league={league} selectedTeamId={selectedTeamId} compact leaders={3} showRecord />
-        </Panel>
+          <StandingsTable league={compactTable} selectedTeamId={selectedTeamId} compact leaders={3} showRecord />
+        </Panel>}
         {(!career.settings || !archived && summaryCup.status === 'active') && <Panel title={summaryCup.name} icon="cup" className={views.surface}
           action={<button className={styles.textButton} onClick={() => { setCompetitionId(summaryCup.id); setCountry('all'); setClub('all'); setView('Por rodada'); }}>Ver chaveamento <Icon name="arrow" size={15} /></button>}>
           <div className={views.empty}><Icon name="compare" size={32} /><strong>{summaryCup.championId ? `Campeão: ${teams.get(summaryCup.championId)?.name}`

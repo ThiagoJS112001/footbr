@@ -7,6 +7,7 @@ import type { CountryId } from '../career/leagueCatalog';
 export interface Stadium {
   capacity: number;
   ticketPrice: number;
+  name?: string;
 }
 
 export interface Team {
@@ -17,6 +18,8 @@ export interface Team {
   id: string;
   name: string;
   city: string;
+  state?: string;
+  region?: string;
   division: number;
   squad: Player[];
   budget: number;

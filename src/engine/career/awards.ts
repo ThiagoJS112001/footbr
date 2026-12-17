@@ -10,6 +10,7 @@ import { pickAwardSelection, pickCoachAward, pickPlayerAwards, rankCampaigns } f
 import { awardConfig, awardLabels } from './awardTypes';
 import type { AwardClub, AwardPlayer, AwardsContext, CompetitionAwards, PlayerAwardKind, SponsorAwardKind } from './awardTypes';
 import type { Cup } from './types';
+import { leagueComplete, promotedClubs, relegatedClubs } from '../league/phases';
 
 const clubInfo = (team: Team): AwardClub => ({ teamId: team.id, teamName: team.name });
 const playerInfo = (player: Player): AwardPlayer => ({ playerId: player.id, playerName: player.name,
@@ -52,14 +53,12 @@ export const competitionEdition = (career: Career, id: string) => (career.system
   .find((edition) => edition.season === career.season && edition.id === id);
 
 export function finalizeLeagueAwards(career: Career, league: League): Career {
-  if (!league.schedule.length || league.schedule.some((round) => round.matches.some((match) => match.status !== 'finished'))
+  if (!league.schedule.length || !leagueComplete(league)
     || competitionEdition(career, league.id)) return career;
   const ranking = league.standings.map((row) => row.teamId);
-  const leaders = league.rules.promotionSpots;
-  const bottom = league.rules.relegationSpots;
   return finalizeCompetition(career, {
     id: league.id, name: league.name, kind: 'league', division: league.teams[0].division, ranking, rounds: league.schedule,
-    promoted: ranking.slice(0, leaders), relegated: bottom ? ranking.slice(-bottom) : [],
+    promoted: promotedClubs(league), relegated: relegatedClubs(league),
   });
 }
 
@@ -159,7 +158,7 @@ export function agePrestige(player: Player, season: number, totals: ReturnType<t
 
 export function completeSeasonAwards(career: Career): Career {
   if (career.systems.seasonAwards?.some((entry) => entry.season === career.season)
-    || worldLeagues(career).some((league) => league.schedule.some((round) => round.matches.some((match) => match.status !== 'finished')))
+    || !worldLeagues(career).every(leagueComplete)
     || allCups(career).some((cup) => cup.status === 'active' && !cup.championId)) return career;
   let next = captureAwardsContext(career);
   for (const league of worldLeagues(next)) next = finalizeLeagueAwards(next, league);

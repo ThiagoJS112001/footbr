@@ -84,7 +84,7 @@ export function ClubSelection({ league: primary }: { league: League }) {
           <ClubBadge name={team.name} image={team.identity?.facts.image} size="large" />
           <div>
             <h3>{team.name}</h3>
-            <p className={styles.muted}>{team.city} · {settings ? league.name : `Série ${series[team.division - 1]}`}</p>
+            <p className={styles.muted}>{team.city}{team.state && `–${team.state}`} · {settings ? league.name : `Série ${series[team.division - 1]}`}</p>
             <span className={styles.traitBadge} title={profile.description}>{profile.label}</span>
           </div>
           <span className={styles.overallNumber}>{overall.toFixed(1)}<small>FORÇA MÉDIA</small></span>

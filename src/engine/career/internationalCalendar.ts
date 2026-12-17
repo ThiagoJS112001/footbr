@@ -1,7 +1,7 @@
 import type { LeagueRound, Match } from '../models';
 import { playRound } from '../league';
 import { recoverTeam } from '../league/season';
-import { seasonSeed, settleLeagueRound, transferRound } from './career';
+import { seasonSeed, settleLeagueRound, settleLocalWeek, transferRound } from './career';
 import type { Career } from './career';
 import { allCups, cupDay, pendingCupRound, resolveBackgroundCup } from './cup';
 import { allWorldLeagues, arrangeDivisions, replaceTeams, worldLeagues, worldTeams } from './world';
@@ -28,7 +28,8 @@ export function nextCalendarDate(career: Career) {
 }
 
 export function nextManagedDate(career: Career) {
-  const league = career.league.schedule.find(pending);
+  const league = career.league.schedule.find((round) => pending(round)
+    && (!career.settings?.pyramidVersion || involves(round.matches, career.selectedTeamId)));
   const cup = allCups(career).flatMap((cup) => {
     const round = pendingCupRound(career, cup);
     return round && involves(round.matches, career.selectedTeamId) ? [{ cup, round, day: cupDay(cup, round) }] : [];
@@ -42,7 +43,7 @@ export function advanceCalendar(career: Career, limit = seasonDays - 1, includeM
   let next = captureAwardsContext(career);
   while (true) {
     const date = nextCalendarDate(next);
-    if (!Number.isFinite(date.day)) return next;
+    if (!Number.isFinite(date.day) && !next.settings!.pyramidVersion) return next;
     const week = (Math.floor(next.settings!.day / 7) + 1) * 7;
     const day = Math.min(date.day, week, limit);
     const before = next;
@@ -58,7 +59,9 @@ export function advanceCalendar(career: Career, limit = seasonDays - 1, includeM
     const controllable = !includeManaged && next.systems.board.status === 'active' && !coachSuspended(next);
     if (date.day === day) {
       const current = new Map(allWorldLeagues(next).map((league) => [league.id, league]));
-      const simulated = new Map(date.leagues.filter(({ league }) => !controllable || league.id !== next.league.id)
+      const controlled = ({ league, round }: (typeof date.leagues)[number]) => controllable && league.id === next.league.id
+        && (!next.settings!.pyramidVersion || involves(round.matches, next.selectedTeamId));
+      const simulated = new Map(date.leagues.filter((event) => !controlled(event))
         .map(({ league, round }) => [league.id, { league: playRound(current.get(league.id)!, seasonSeed(next), {}, true), round: round.round }]));
       const leagues = [...current.values()].map((league) => simulated.get(league.id)?.league ?? league);
       next = { ...next, ...arrangeDivisions(leagues, leagues[0]) };
@@ -67,9 +70,13 @@ export function advanceCalendar(career: Career, limit = seasonDays - 1, includeM
     }
     if (next.settings!.day !== before.settings!.day || next.league !== before.league) next = progressCoach(before, next);
     const round = transferRound(next, 0);
-    if (round > next.systems.marketRound) next = processAiYouth(processAiMarket(next, round), round);
+    if (round > next.systems.marketRound) {
+      if (next.settings!.pyramidVersion && day === week) next = settleLocalWeek(next, round - 1);
+      next = processAiYouth(processAiMarket(next, round), round);
+    }
     if (!includeManaged && startsEmployed && (next.systems.board.status === 'dismissed' || coachSuspended(next))) return next;
-    if (day === limit || controllable && date.day === day && (date.leagues.some(({ league }) => league.id === next.league.id)
+    if (day === limit || controllable && date.day === day && (date.leagues.some(({ league, round }) => league.id === next.league.id
+      && (!next.settings!.pyramidVersion || involves(round.matches, next.selectedTeamId)))
       || date.cups.some(({ round }) => involves(round.matches, next.selectedTeamId)))) return next;
   }
 }

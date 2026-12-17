@@ -11,9 +11,9 @@ npm test
 npm run build
 ```
 
-Requer **Node.js 22.19 ou superior**. `npm run dev` inicia a interface e o backend local. **Novo jogo** gera 60 clubes fictícios, divididos entre as Séries A, B e C da Liga dos Horizontes, e abre a escolha do clube.
+Requer **Node.js 22.19 ou superior**. `npm run dev` inicia a interface e o backend local.
 
-**Experimentar catálogo local** abre a seleção das dez ligas com a base provisória do FootBR 2027. O catálogo faz parte do jogo e a carreira funciona offline. Para ocultar o botão na compilação, defina `VITE_FOOTBR_EXPERIMENTAL_CATALOG=false`. A preparação e validação da edição estão documentadas no [guia do catálogo local](docs/CATALOGO-LOCAL.md).
+**Novo jogo** abre a seleção das 11 ligas do FootBR 2027. As Séries A, B, C e D vêm selecionadas por padrão e permitem chegar da Série D à Série A na mesma carreira. O catálogo provisório funciona offline. [Guia do catálogo local](docs/CATALOGO-LOCAL.md)
 
 ## Aplicativo para Windows
 
@@ -31,7 +31,7 @@ Para dados reais, copie [.env.example](.env.example) para `.env`, preencha `API_
 2. **Rodada ao Vivo:** placares e lances sincronizados, com o seu jogo fixo no topo da lista. Velocidades 1×/2×/4×/8×, pausa geral e intervalo aos 45 minutos. No Modo Técnico, ajuste formação, postura e marcação ou faça até cinco substituições. “Simular até o fim” conclui a sessão a partir do estado atual.
 3. **Salvar e continuar:** automático, três slots, exportação/importação JSON e migração dos saves anteriores. Partidas da liga ou copa retomam no mesmo minuto, com escalações e decisões preservadas. O armazenamento local é comprimido para acomodar carreiras mais longas.
 4. **Mercado ativo e finanças:** a IA contrata por necessidade e envia propostas pelos seus jogadores, sem vender ninguém sem aceite. Janelas 1–4 e 20–23. Extrato, projeção de quatro semanas, reserva sugerida de salários, bilheteria líquida, patrocínio, manutenção, juros e premiação.
-5. **Copa e carreira contínua:** 60 clubes em três divisões, com quatro acessos e rebaixamentos entre divisões vizinhas. A temporada abre com um estadual de quatro clubes. A copa nacional tem seis etapas, e a partir da segunda temporada há duas copas continentais. Evolução por idade, potencial e minutos jogados, aposentadorias e contratos. Histórico de campanhas, recordes, transferências e estatísticas individuais.
+5. **Copa e carreira contínua:** as quatro divisões brasileiras têm calendários próprios, acesso e rebaixamento entre divisões vizinhas e qualificação anual para a Série D. A carreira também inclui estaduais, copa nacional e copas continentais. Evolução por idade, potencial e minutos jogados, aposentadorias e contratos. Histórico de campanhas, recordes, transferências e estatísticas individuais.
 6. **Diretoria e base:** avaliações podem resultar em demissão; três propostas permitem continuar em outro clube do mesmo mundo. Cinco jovens por temporada, com avaliação de potencial e até três promoções escolhidas pelo técnico.
 7. **Decisões rápidas:** resumo após cada jogo, análise factual de táticas/expulsões/substituições, comparação de jogadores e preservação de filtros, fichas e propostas durante a navegação.
 
@@ -77,7 +77,7 @@ Saves de duas divisões conservam seu formato ao carregar e avançar de temporad
 - `server`: API local, integração API-Football, SQLite, cache e importações retomáveis.
 - `src/engine/career/imported.ts`: transformação de uma cópia do catálogo em uma carreira independente.
 
-O motor continua independente de React e DOM. As demonstrações `npm run sim-match` e `npm run sim-season` continuam disponíveis; a segunda testa uma liga isolada, enquanto a interface coordena a carreira com três divisões e finanças.
+O motor continua independente de React e DOM. `npm run sim-match` simula uma partida e `npm run sim-season` testa uma liga isolada. A interface coordena as ligas, o calendário e as finanças da carreira.
 
 As regras e os cenários de teste estão em [src/engine/career/README.md](src/engine/career/README.md).
 

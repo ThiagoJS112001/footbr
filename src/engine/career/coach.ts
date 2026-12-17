@@ -114,15 +114,19 @@ export function recordCoachMatch(career: Career, match: Match | undefined, title
 
 export function coachSeasonEnd(career: Career, after: Career): Career {
   if (career.systems.board.status !== 'active') return setCoach(after, coachOf(career));
-  const row = career.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
-  const diff = ownTeam(career).division - ownTeam(after).division;
-  const title = !career.settings && row.position === 1;
+  const row = career.league.standings.find((r) => r.teamId === career.selectedTeamId);
+  const from = ownTeam(career).division;
+  const to = ownTeam(after).division;
+  const movement = from === to ? undefined : from === 0 ? 'national-qualification' : to === 0 ? 'national-seat-lost'
+    : from > to ? 'promotion' : 'relegation';
+  const title = !career.settings && row?.position === 1;
   const coach = updateStint(coachOf(career), (entry) => ({ ...entry, ended: career.league.schedule.length,
-    movement: diff > 0 ? 'promotion' : diff < 0 ? 'relegation' : undefined, titles: title ? [...entry.titles, career.league.name] : entry.titles }));
+    movement, titles: title ? [...entry.titles, career.league.name] : entry.titles }));
   const academyPlayers = new Set(ownTeam(career).squad.filter((player) => player.age <= 21 && player.academyClubId).map((player) => player.id));
   const youthMinutes = career.systems.playerHistory.filter((record) => record.season === career.season && record.teamId === career.selectedTeamId
     && academyPlayers.has(record.playerId)).reduce((total, record) => total + record.minutes, 0);
-  const change = (title ? 7 : 0) + (diff > 0 ? 6 : diff < 0 ? -7 : 0) + (row.position < career.systems.board.targetPosition ? 3 : -2)
+  const movementEffects = { promotion: 6, relegation: -7, 'national-qualification': 4, 'national-seat-lost': -3 };
+  const change = (title ? 7 : 0) + (movement ? movementEffects[movement] : 0) + (row ? row.position < career.systems.board.targetPosition ? 3 : -2 : 0)
     + career.systems.academy.promoted + Number(youthMinutes >= 900) * 2;
   const clean = !coach.bets.some((bet) => bet.week >= careerWeek(career) - career.league.schedule.length);
   return setCoach(after, { ...coach, reputation: clamp(coach.reputation + change), integrity: clamp(coach.integrity + (clean ? 4 : 0)),
@@ -146,7 +150,7 @@ export function coachJobs(career: Career): Team[] {
   const coach = coachOf(career);
   if (coach.integrity < minimumIntegrity || coachSuspended(career)) return [];
   const employed = career.systems.board.status === 'active';
-  if (employed && (completedRounds(career) < 4 || coach.reputation < 40)) return [];
+  if (employed && ownTeam(career).division > 0 && (completedRounds(career) < 4 || coach.reputation < 40)) return [];
   const changed = career.systems.jobs.at(-1);
   const since = (job: NonNullable<typeof changed>) => career.settings && job.day !== undefined ? (career.settings.day - job.day) / 7 : completedRounds(career) - job.round;
   if (employed && changed?.season === career.season && since(changed) < 4) return [];

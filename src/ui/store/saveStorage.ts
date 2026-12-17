@@ -2,7 +2,7 @@ import { gzipSync, gunzipSync, strToU8, strFromU8 } from 'fflate';
 
 const prefix = 'footbr:gzip:1:';
 const livePrefix = 'footbr:live:1:';
-const maxBytes = 30_000_000;
+const maxBytes = 64_000_000;
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   let value = index;
   for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;

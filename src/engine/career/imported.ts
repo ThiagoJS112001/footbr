@@ -47,7 +47,8 @@ export function importedTeam(club: CatalogClub, base: Team, snapshot: Pick<Catal
   if (squad.length < 18 || squad.length > 60) throw new Error(`${club.name}: são necessários de 18 a 60 jogadores únicos para iniciar uma carreira. Complete a importação ou revise os vínculos históricos.`);
   const { id: catalogId, players: _players, provider, rosterKind: _kind, updatedAt, targetOverall: _target, ...facts } = club;
   const team: Team = { ...base, id, name: club.name, city: club.city ?? 'Cidade não informada', squad,
-    stadium: { ...base.stadium, capacity: club.capacity && club.capacity > 0 ? club.capacity : base.stadium.capacity },
+    state: club.state ?? base.state, region: club.region ?? base.region,
+    stadium: { ...base.stadium, name: club.stadium ?? base.stadium.name, capacity: club.capacity && club.capacity > 0 ? club.capacity : base.stadium.capacity },
     identity: { catalogId, provider, facts: structuredClone(facts), observedAt: updatedAt, simulatedFields: ['budget', 'payroll', 'reputation', 'ticketPrice', 'defaultTactic', ...(!club.capacity ? ['capacity'] : [])] } };
   team.payroll = payroll(team);
   team.budget = team.payroll * 12;

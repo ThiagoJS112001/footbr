@@ -12,6 +12,8 @@ import { leagueDay, leagueDefinition } from './leagueCatalog';
 import { simulationConfig } from '../simulation/config';
 import { derbyAttendance } from './stories';
 import { captureAwardsContext, finalizeCupAwards, noteManagedCoach } from './awards';
+import { penaltyShootout } from '../league/penalties';
+import { pyramidCupDates } from './pyramidCalendar';
 
 function fixtures(id: string, stage: number, ids: string[], weeks?: number[]): CupRound {
   const matches: Match[] = [];
@@ -23,7 +25,7 @@ export function createCup(teams: Team[], seed: number, season: number, deferred 
   const rng = createRng((seed ^ 0xc0ffee) >>> 0);
   for (let i = ids.length - 1; i > 0; i--) { const j = randomInt(rng, 0, i); [ids[i], ids[j]] = [ids[j], ids[i]]; }
   const id = `cup-${seed}-${season}`;
-  const small = ids.length === 20;
+  const small = ids.length >= 16 && ids.length <= 32;
   const weeks = small ? config.cupWeeks.slice(1) : undefined;
   const preliminaries = 2 * (ids.length - (small ? 16 : 32));
   return { id, name: 'Copa dos Horizontes', ...(weeks ? { weeks } : {}), status: deferred ? 'deferred' : 'active',
@@ -31,6 +33,7 @@ export function createCup(teams: Team[], seed: number, season: number, deferred 
 }
 export const pendingCupRound = (career: Career, cup = career.systems.cup) => cup.status === 'active' ? cup.rounds.find((r) => r.matches.some((m) => m.status !== 'finished')) : undefined;
 export function cupDay(cup: Cup, stage: CupRound): number {
+  if (cup.days) return cup.days[stage.round - 1];
   if (cup.id.startsWith('state-')) return 147 + stage.round * 3;
   return leagueDay(leagueDefinition('BR-A')!, stage.afterRound) + (cup.id.startsWith('continental-') ? 2 : 1);
 }
@@ -53,15 +56,7 @@ export function startCupRound(career: Career, lineup?: Lineup | null, overrides:
 export function decideCupMatch(match: Match, home: Team, away: Team, seed: number): Match {
   if (!match.score || match.status !== 'finished') throw new Error('Encerre os 90 minutos antes de decidir a eliminatória.');
   if (match.score.home !== match.score.away) return { ...match, winnerTeamId: match.score.home > match.score.away ? home.id : away.id };
-  const rng = createRng(seed);
-  if (match.forfeitTeamIds?.length === 2) return { ...match, winnerTeamId: rng() < .5 ? home.id : away.id };
-  const skill = (team: Team) => team.squad.reduce((sum, p) => sum + p.overall, 0) / team.squad.length;
-  const advantage = Math.max(-0.08, Math.min(0.08, (skill(home) - skill(away)) * 0.002));
-  const penalties = { home: 0, away: 0 };
-  for (let i = 0; i < 5; i++) { if (rng() < 0.75 + advantage) penalties.home++; if (rng() < 0.75 - advantage) penalties.away++; }
-  for (let i = 0; penalties.home === penalties.away && i < 20; i++) { if (rng() < 0.75 + advantage) penalties.home++; if (rng() < 0.75 - advantage) penalties.away++; }
-  if (penalties.home === penalties.away) { if (rng() < .5 + advantage) penalties.home++; else penalties.away++; }
-  return { ...match, penalties, winnerTeamId: penalties.home > penalties.away ? home.id : away.id };
+  return { ...match, ...penaltyShootout(home, away, seed, match.forfeitTeamIds?.length === 2) };
 }
 
 export function finishCupRound(career: Career, session: RoundSession, cup = career.systems.cup, coachName?: string): Career {
@@ -133,27 +128,57 @@ export function createStateCups(teams: Team[], seed: number) {
   ));
 }
 
-export function createContinentalCups(ranking: string[], cupChampion: string | null, seed: number) {
+const continentalNames = ['Copa Continental', 'Copa Sul dos Horizontes'];
+const continentalSlots = 4;
+
+function continentalGroups(ranking: string[], cupChampion: string | null) {
   const qualifiers = [...new Set([...(cupChampion ? [cupChampion] : []), ...ranking])];
-  return ['Copa Continental', 'Copa Sul dos Horizontes'].map((name, index) => {
+  return continentalNames.map((name, index) => ({
+    name, teams: qualifiers.slice(index * continentalSlots, (index + 1) * continentalSlots),
+  }));
+}
+
+export function createContinentalCups(ranking: string[], cupChampion: string | null, seed: number) {
+  return continentalGroups(ranking, cupChampion).map(({ name, teams: domestic }, index) => {
     const id = 'continental-' + seed + '-' + index;
-    const domestic = qualifiers.slice(index * 4, index * 4 + 4);
     const guests = domestic.map((_, slot) => id + '-guest-' + slot);
     return createKnockout(id, name, domestic.flatMap((team, slot) => [team, guests[slot]]), index === 0 ? [10, 24, 37] : [11, 25, 38], guests);
   });
 }
 
+function internationalContinentalRanking(career: Career) {
+  const leagues = worldLeagues(career);
+  const standings = (country: string) => leagues.filter((league) => league.teams[0].countryId === country)
+    .sort((a, b) => a.teams[0].division - b.teams[0].division)[0]?.standings.map((row) => row.teamId) ?? [];
+  const champion = career.systems.cup.championId;
+  const brazil = [...new Set([...(champion ? [champion] : []), ...standings('BR')])];
+  const argentina = standings('ARG');
+  return brazil.length && argentina.length
+    ? brazil.slice(0, continentalSlots).flatMap((id, index) => [id, argentina[index]]) : [...brazil, ...argentina];
+}
+
+export function projectedContinentalGroups(career: Career) {
+  return continentalGroups(internationalContinentalRanking(career), null);
+}
+
 export function createInternationalCups(career: Parameters<typeof worldLeagues>[0], seed: number, season: number, previous?: Career) {
-  const brazil = worldLeagues(career).filter((league) => league.teams[0].countryId === 'BR');
-  const teams = brazil.flatMap((league) => league.teams);
+  const pyramid = career.settings?.pyramidVersion;
+  const brazil = worldLeagues(career).filter((league) => league.teams[0].countryId === 'BR')
+    .sort((a, b) => pyramid ? a.id.localeCompare(b.id) : 0);
+  const representatives = brazil.flatMap((league) => league.teams.map((team, rank) => ({ team, rank })));
+  const teams = pyramid ? representatives.sort((a, b) => a.rank - b.rank)
+    .slice(0, Math.min(60, Math.floor(representatives.length / 4) * 4)).map(({ team }) => team)
+    : representatives.map(({ team }) => team);
   const cup = createCup(teams, seed, season, teams.length === 0);
-  const standings = (country: string) => previous && worldLeagues(previous).filter((league) => league.teams[0].countryId === country)
-    .sort((a, b) => a.teams[0].division - b.teams[0].division)[0]?.standings.map((row) => row.teamId) || [];
-  const brazilRanking = [...new Set([...(previous?.systems.cup.championId ? [previous.systems.cup.championId] : []), ...standings('BR')])];
-  const argentinaRanking = standings('ARG');
-  const ranking = brazilRanking.length && argentinaRanking.length
-    ? brazilRanking.slice(0, 4).flatMap((id, index) => [id, argentinaRanking[index]]) : [...brazilRanking, ...argentinaRanking];
-  return { cup, stateCups: createStateCups(teams, seed), continentalCups: ranking.length ? createContinentalCups(ranking, null, seed) : [] };
+  const ranking = previous ? internationalContinentalRanking(previous) : [];
+  const stateCups = createStateCups(teams, seed);
+  const continentalCups = ranking.length ? createContinentalCups(ranking, null, seed) : [];
+  if (pyramid) {
+    if (cup.status === 'active') cup.days = [...pyramidCupDates.national.slice(-(cup.weeks?.length ?? config.cupWeeks.length))];
+    for (const state of stateCups) state.days = [...pyramidCupDates.state];
+    continentalCups.forEach((competition, i) => { competition.days = [...(i ? pyramidCupDates.secondContinental : pyramidCupDates.firstContinental)]; });
+  }
+  return { cup, stateCups, continentalCups };
 }
 
 const guestCities = ['Puerto Aurora', 'Villa Nevada', 'Monte del Plata', 'Lago Andino'];

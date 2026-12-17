@@ -6,11 +6,20 @@ import { allWorldLeagues, arrangeDivisions, completedRounds, ownTeam, worldLeagu
 import { appointCoach, coachJobs, dismissCoach, negotiatedSalary } from './coach';
 import { clubProfile } from '../models/personality';
 import { minutesPlayed } from '../league/season';
+import { groupStandings } from '../league/phases';
+import { seasonSeed } from './career';
+
+export function boardGroup(league: League, teamId?: string) {
+  return league.phases && league.phases.groups.length > 1 ? league.phases.groups.find((group) => group.teamIds.includes(teamId ?? '')) : undefined;
+}
 
 export function createBoard(team: Team | undefined, league: League, round = 0): Board {
-  const rank = team ? 1 + league.teams.filter((t) => t.reputation > team.reputation).length : 10;
+  const group = boardGroup(league, team?.id);
+  const peers = group ? league.teams.filter((club) => group.teamIds.includes(club.id)) : league.teams;
+  const rank = team ? 1 + peers.filter((club) => club.reputation > team.reputation).length : 10;
   const adjustment = !team ? 0 : clubProfile(team) === 'traditional' ? -2 : clubProfile(team) === 'community' ? -1 : 1;
-  return { teamId: team?.id ?? null, targetPosition: Math.max(4, Math.min(16, rank + 3 + adjustment)), confidence: 65, status: 'active', lastReviewRound: round, appointedRound: round, startingPoints: league.standings.find((r) => r.teamId === team?.id)?.points ?? 0, reviews: [] };
+  const target = group ? Math.max(2, Math.min(peers.length, rank + 1 + adjustment)) : Math.max(4, Math.min(16, rank + 3 + adjustment));
+  return { teamId: team?.id ?? null, targetPosition: target, confidence: 65, status: 'active', lastReviewRound: round, appointedRound: round, startingPoints: league.standings.find((r) => r.teamId === team?.id)?.points ?? 0, reviews: [] };
 }
 export function boardReviewDue(career: Career, round: number): boolean {
   const board = career.systems.board;
@@ -20,9 +29,11 @@ export function boardReviewDue(career: Career, round: number): boolean {
 export function evaluateBoard(career: Career, round: number): Career {
   const board = career.systems.board;
   if (!boardReviewDue(career, round)) return career;
-  const row = career.league.standings.find((r) => r.teamId === career.selectedTeamId)!;
   const team = ownTeam(career);
-  const targetPpg = 2.25 - (board.targetPosition - 1) / (career.league.teams.length - 1) * 1.1;
+  const group = boardGroup(career.league, team.id);
+  const standings = group ? groupStandings(career.league, group, seasonSeed(career)) : career.league.standings;
+  const row = standings.find((r) => r.teamId === career.selectedTeamId)!;
+  const targetPpg = 2.25 - (board.targetPosition - 1) / (standings.length - 1) * 1.1;
   const ratio = (row.points - (board.startingPoints ?? 0)) / Math.max(1, row.played - board.appointedRound) / targetPpg;
   const performance = ratio >= 1 ? 8 : ratio >= .85 ? 2 : ratio >= .65 ? -6 : -12;
   const debtPenalty = team.budget < 0 ? Math.min(8, 2 + Math.floor(-team.budget / Math.max(1, team.payroll))) : 0;

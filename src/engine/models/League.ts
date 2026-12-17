@@ -1,11 +1,13 @@
 import type { Match } from './Match';
 import type { Team } from './Team';
-import type { Tiebreak } from '../career/leagueCatalog';
+import type { PyramidVersion, TableTiebreak, Tiebreak } from '../career/leagueCatalog';
 
 export interface LeagueRound {
   round: number;
   day?: number;
   matches: Match[];
+  phase?: string;
+  leg?: 1 | 2;
 }
 
 export interface LeagueStanding {
@@ -28,6 +30,7 @@ export interface LeagueRules {
   qualificationSpots: number;
   relegationSpots: number;
   tiebreaks?: readonly Tiebreak[];
+  tableTiebreak?: TableTiebreak;
 }
 
 export interface League {
@@ -38,4 +41,25 @@ export interface League {
   schedule: LeagueRound[];
   standings: LeagueStanding[];
   rules: LeagueRules;
+  phases?: LeaguePhases;
+}
+
+export interface LeagueGroup {
+  id: string;
+  teamIds: string[];
+  advance: number;
+  relegate: number;
+}
+
+export interface LeaguePhases {
+  kind: 'BR-B' | 'BR-C-2027' | 'BR-C-grupos' | 'BR-D';
+  year: number;
+  groups: LeagueGroup[];
+  groupRounds: number;
+  finalRound: number;
+  version?: PyramidVersion;
+  quadrangulars?: LeagueGroup[];
+  promoted?: string[];
+  relegated?: string[];
+  guaranteed?: string[];
 }

@@ -6,7 +6,7 @@ import type { Career } from './career';
 import type { Academy } from './types';
 import { addFinance } from './career';
 import { careerConfig as config } from './config';
-import { ownTeam, replaceTeams, requireManagedClub } from './world';
+import { ownTeam, replaceTeams, requireManagedClub, worldTeams } from './world';
 import { clubProfile, identityHash } from '../models/personality';
 import { rosterSize } from './market';
 import { countryOf } from './leagueCatalog';
@@ -66,8 +66,9 @@ export function promoteForClub(career: Career, team: Team, academy: Academy, pla
 
 export function advanceAcademies(before: Career, after: Career): Career {
   let next = after;
+  const clubs = new Map(worldTeams(after).map((club) => [club.id, club]));
   for (const team of [...(before.systems.academies ?? []), before.systems.academy]) {
-    const club = after.league.teams.concat(after.otherLeague.teams, after.extraLeague?.teams ?? []).find((item) => item.id === team.teamId);
+    const club = team.teamId && clubs.get(team.teamId);
     if (!club) continue;
     const fresh = createAcademy(club, after.seed, after.season);
     const retained = team.prospects.filter((p) => p.status === 'available' && p.player.age < 19).map((prospect) => {

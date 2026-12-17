@@ -28,7 +28,8 @@ export interface SponsorContract {
 }
 export interface CoachStint {
   teamId: string; season: number; started: number; ended?: number;
-  games: number; wins: number; draws: number; losses: number; titles: string[]; movement?: 'promotion' | 'relegation';
+  games: number; wins: number; draws: number; losses: number; titles: string[];
+  movement?: 'promotion' | 'relegation' | 'national-qualification' | 'national-seat-lost';
   exit?: 'performance' | 'discipline' | 'transfer';
   endedWeek?: number;
   division?: number;
@@ -58,6 +59,7 @@ export interface Board {
 }
 export interface CupRound { round: number; name: string; afterRound: number; matches: Match[] }
 export interface Cup {
+  days?: number[];
   weeks?: number[];
   guestIds?: string[];
   id: string; name: string; status: 'active' | 'deferred'; rounds: CupRound[]; byeTeamIds: string[]; championId: string | null;
@@ -80,7 +82,8 @@ export interface CalendarEdition {
   name: string;
   country?: import('./leagueCatalog').CountryId;
   guests?: { id: string; name: string }[];
-  rounds: { day: number; round: number; title: string; scores: [string, string, number, number][] }[];
+  guaranteedTeamIds?: string[];
+  rounds: { day: number; round: number; title: string; scores: [string, string, number, number, string?, number?, number?][] }[];
 }
 export interface CareerSystems {
   calendarHistory?: CalendarEdition[];

@@ -71,7 +71,7 @@ if (require('electron-squirrel-startup') || !app.requestSingleInstanceLock()) {
     };
     registerSaveHandler('footbr:read-save', (file) => existsSync(file) ? readFileSync(file, 'utf8') : null);
     registerSaveHandler('footbr:write-save', (file, data) => {
-      if (typeof data !== 'string' || data.length > 30_000_000) throw new Error();
+      if (typeof data !== 'string' || data.length > 64_000_000) throw new Error();
       const temp = file + '.tmp';
       try {
         writeFileSync(temp, data, { encoding: 'utf8', flush: true });

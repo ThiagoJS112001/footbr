@@ -22,6 +22,8 @@ export interface ClubFacts {
   shortName: string | null;
   country: string | null;
   city: string | null;
+  state?: string;
+  region?: string;
   stadium: string | null;
   capacity: number | null;
   image: ImageRef;

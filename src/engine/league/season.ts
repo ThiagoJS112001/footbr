@@ -12,6 +12,7 @@ import { generateSchedule } from './calendar.ts';
 import { leagueConfig as config } from './config.ts';
 import { autoPickLineup, LineupUnavailableError, validateLineup } from './lineup.ts';
 import { calculateStandings } from './standings.ts';
+import { closeLeagueRound } from './phases.ts';
 import { matchFatigue } from '../models/personality.ts';
 
 export interface TopScorer {
@@ -220,19 +221,18 @@ export function finishRound(league: League, session: RoundSession, effects: { da
   const recovery = effects.recovery ?? (dated ? 0 : undefined);
   const next: League = {
     ...league,
-    teams: league.teams.map((team) => alreadyFinished.has(team.id) || effects.onlyParticipants && !matchByTeam.has(team.id) ? team
+    teams: league.teams.map((team) => alreadyFinished.has(team.id) || (effects.onlyParticipants || league.phases) && !matchByTeam.has(team.id) ? team
       : updateTeam(team, matchByTeam.get(team.id), rng, session.seed, days, recovery)),
     schedule: league.schedule.map((entry, index) => index === roundIndex ? { ...entry, matches: fixtures.map((f) => ({ ...f, ...matches.find((m) => m.id === f.id)! })) } : entry),
-    standings: [],
+    standings: alreadyFinished.size ? [] : league.standings,
   };
-  next.standings = calculateStandings(next, session.seed);
-  return next;
+  return closeLeagueRound(next, session.round, session.seed);
 }
 
 export function playRound(league: League, seed: number, lineups: Record<string, Lineup> = {}, compact = false): League {
   createRng(seed);
   const prepared = league.schedule.length ? league : { ...league, schedule: generateSchedule(league.teams.map((team) => team.id)) };
-  if (prepared.schedule.every((r) => r.matches.every((m) => m.status === 'finished'))) return { ...prepared, standings: calculateStandings(prepared, seed) };
+  if (prepared.schedule.every((r) => r.matches.every((m) => m.status === 'finished'))) return prepared.phases ? prepared : { ...prepared, standings: calculateStandings(prepared, seed) };
   const session = startRound(prepared, seed, lineups, simulationConfig, compact ? '' : undefined);
   session.games = session.games.map(finishMatch);
   return finishRound(prepared, session);
