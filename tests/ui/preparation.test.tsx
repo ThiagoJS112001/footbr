@@ -40,7 +40,11 @@ it('centraliza os controles em duas abas e atualiza força, condição e desgast
   const tacticsTab = tabs.getByRole('tab', { name: 'Tática e Instruções' });
   expect(tabs.getAllByRole('tab')).toHaveLength(2);
   expect(lineupTab).toHaveAttribute('aria-selected', 'true');
-  expect(screen.queryByRole('combobox', { name: 'Formação' })).not.toBeInTheDocument();
+  const strategy = within(screen.getByRole('tabpanel', { name: 'Escalação' }));
+  expect(strategy.getByRole('heading', { name: 'Estratégia da equipe' })).toBeVisible();
+  expect(within(strategy.getByRole('combobox', { name: 'Formação' })).getAllByRole('option')).toHaveLength(10);
+  await user.selectOptions(strategy.getByRole('combobox', { name: 'Marcação' }), 'high');
+  expect(strategy.getByRole('combobox', { name: 'Marcação' })).toHaveAccessibleDescription(/risco de cartões/);
   expect(screen.getByRole('table', { name: 'Reservas' })).toBeVisible();
 
   const indicators = within(screen.getByLabelText('Indicadores dos titulares'));
@@ -63,10 +67,8 @@ it('centraliza os controles em duas abas e atualiza força, condição e desgast
   await user.keyboard('{ArrowRight}');
   expect(tacticsTab).toHaveFocus();
   expect(tacticsTab).toHaveAttribute('aria-selected', 'true');
-  expect(within(screen.getByRole('combobox', { name: 'Formação' })).getAllByRole('option')).toHaveLength(10);
   expect(screen.queryByRole('img', { name: /Campo tático/ })).not.toBeInTheDocument();
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Marcação' }), 'high');
-  expect(screen.getByRole('combobox', { name: 'Marcação' })).toHaveAccessibleDescription(/risco de cartões/);
+  expect(screen.queryByRole('heading', { name: 'Estratégia da equipe' })).not.toBeInTheDocument();
   expect(screen.getByText('Atenção')).toBeVisible();
   expect(screen.getByText('2 titulares abaixo de 70%')).toBeVisible();
   const fatigue = screen.getByText('Ver jogadores cansados');
@@ -82,10 +84,10 @@ it('centraliza os controles em duas abas e atualiza força, condição e desgast
   await user.click(screen.getByRole('button', { name: 'Revisar escalação' }));
   expect(lineupTab).toHaveFocus();
   expect(screen.getByRole('img', { name: /Campo tático/ })).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Marcação' })).toHaveValue('high');
   act(() => store.pickPlayer(0, reserve.id));
   expect(indicators.getByRole('progressbar', { name: 'Condição média' })).toHaveAttribute('value', '74');
   await user.click(tacticsTab);
-  expect(screen.getByRole('combobox', { name: 'Marcação' })).toHaveValue('high');
   expect(screen.getByText('1 titular abaixo de 70%')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Escalar automaticamente' })).toBeEnabled();
 });
@@ -119,7 +121,9 @@ it('consulta resultados registrados e começa uma partida internacional pela aba
   expect(within(details).getByText('Exposição defensiva')).toBeVisible();
   await user.click(report);
   expect(details).not.toHaveAttribute('open');
+  await user.click(screen.getByRole('tab', { name: 'Escalação' }));
   await user.selectOptions(screen.getByRole('combobox', { name: 'Postura' }), 'attacking');
+  await user.click(screen.getByRole('tab', { name: 'Tática e Instruções' }));
   await user.click(screen.getByRole('button', { name: 'Jogar partida' }));
   expect(screen.getByRole('heading', { name: 'Rodada ao Vivo' })).toBeVisible();
   expect(useGameStore.getState().lineup?.tactic.style).toBe('attacking');

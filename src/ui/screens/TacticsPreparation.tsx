@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Career } from '../../engine/career/career';
 import { presetLabels, tiredStarterFitness, type LineupPreset } from '../../engine/career/preparation';
-import { formations } from '../../engine/league';
-import type { Lineup, Player, PlayerPosition, Tactic, Team } from '../../engine/models';
+import type { Lineup, Player, PlayerPosition, Team } from '../../engine/models';
 import { Icon } from '../components/Icon';
 import { OpponentReport } from '../components/OpponentReport';
 import { Panel } from '../components/Panel';
@@ -12,18 +11,6 @@ import { formationLabel, markingLabels, positionLabels, positionNames, postureLa
 import buttons from '../App.module.css';
 import views from './ClubViews.module.css';
 import styles from './Lineup.module.css';
-
-const postureHelp: Record<Tactic['style'], string> = {
-  defensive: 'Protege a defesa e reduz o volume ofensivo.',
-  balanced: 'Equilibra a criação e a exposição da defesa.',
-  attacking: 'Aumenta a criação de chances e a exposição da defesa.',
-};
-
-const markingHelp: Record<Tactic['markingIntensity'], string> = {
-  low: 'Reduz o risco de cartões e enfraquece ligeiramente a defesa.',
-  medium: 'Mantém a força defensiva e o risco de cartões nos valores padrão.',
-  high: 'Reforça a defesa e eleva o risco de cartões.',
-};
 
 export function conditionTone(fitness: number | null) {
   if (fitness === null) return undefined;
@@ -53,54 +40,22 @@ function ConfirmOverwrite({ name, onCancel, onConfirm }: { name: string; onCance
   </dialog>;
 }
 
-export function TacticsPreparation({ career, team, lineup, tactic, starters, fitness, showLineup }: {
+export function TacticsPreparation({ career, team, lineup, starters, fitness, showLineup }: {
   career: Career;
   team: Team;
   lineup: Lineup | null;
-  tactic: Tactic;
   starters: { player: Player; position: PlayerPosition }[];
   fitness: number | null;
   showLineup: () => void;
 }) {
-  const updateTactic = useGameStore((state) => state.updateTactic);
   const savePreset = useGameStore((state) => state.savePreset);
   const loadPreset = useGameStore((state) => state.loadPreset);
   const [overwrite, setOverwrite] = useState<LineupPreset | null>(null);
-  const fields = useId();
   const clubPlans = career.systems.savedLineups.filter((plan) => plan.teamId === team.id);
   const tired = starters.filter(({ player }) => player.fitness < tiredStarterFitness).sort((a, b) => a.player.fitness - b.player.fitness);
   const tone = conditionTone(fitness);
 
   return <div className={styles.tacticsGrid}>
-    <Panel title="Estratégia da equipe" icon="target" className={styles.preparationPanel}>
-      <div className={styles.strategyFields}>
-        <div>
-          <label htmlFor={`${fields}-formation`}>Formação</label>
-          <select id={`${fields}-formation`} value={tactic.formation} aria-describedby={`${fields}-formation-help`}
-            onChange={(event) => updateTactic({ formation: event.target.value as Tactic['formation'] })}>
-            {formations.map((formation) => <option key={formation} value={formation}>{formationLabel(formation)}</option>)}
-          </select>
-          <small id={`${fields}-formation-help`}>Distribui as posições dos titulares no campo.</small>
-        </div>
-        <div>
-          <label htmlFor={`${fields}-posture`}>Postura</label>
-          <select id={`${fields}-posture`} value={tactic.style} aria-describedby={`${fields}-posture-help`}
-            onChange={(event) => updateTactic({ style: event.target.value as Tactic['style'] })}>
-            {Object.entries(postureLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <small id={`${fields}-posture-help`}>{postureHelp[tactic.style]}</small>
-        </div>
-        <div>
-          <label htmlFor={`${fields}-marking`}>Marcação</label>
-          <select id={`${fields}-marking`} value={tactic.markingIntensity} aria-describedby={`${fields}-marking-help`}
-            onChange={(event) => updateTactic({ markingIntensity: event.target.value as Tactic['markingIntensity'] })}>
-            {Object.entries(markingLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <small id={`${fields}-marking-help`}>{markingHelp[tactic.markingIntensity]}</small>
-        </div>
-      </div>
-    </Panel>
-
     <Panel title="Planos táticos salvos" icon="save" className={styles.preparationPanel}>
       <div className={styles.plans}>
         {(Object.keys(presetLabels) as LineupPreset[]).map((name) => {

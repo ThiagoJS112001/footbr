@@ -64,7 +64,8 @@ describe('ritmo e identidade na interface', () => {
     useGameStore.getState().navigate('lineup');
     render(<App />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole('tab', { name: 'Tática e Instruções' }));
+    const lineupTab = () => screen.getByRole('tab', { name: 'Escalação' });
+    const tacticsTab = () => screen.getByRole('tab', { name: 'Tática e Instruções' });
     const plans = [
       { name: 'Principal', formation: '4-4-2', posture: 'defensive', marking: 'low' },
       { name: 'Reserva', formation: '3-4-3', posture: 'balanced', marking: 'medium' },
@@ -75,9 +76,11 @@ describe('ritmo e identidade na interface', () => {
     const marking = () => screen.getByRole('combobox', { name: 'Marcação' });
     const savedLineups = [];
     for (const plan of plans) {
+      await user.click(lineupTab());
       await user.selectOptions(formation(), plan.formation);
       await user.selectOptions(posture(), plan.posture);
       await user.selectOptions(marking(), plan.marking);
+      await user.click(tacticsTab());
       await user.click(screen.getByRole('button', { name: `Salvar ${plan.name}` }));
       savedLineups.push(structuredClone(useGameStore.getState().lineup));
     }
@@ -103,10 +106,11 @@ describe('ritmo e identidade na interface', () => {
     });
     expect(useGameStore.getState().error).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Escalação' }));
-    await user.click(screen.getByRole('tab', { name: 'Tática e Instruções' }));
     for (const [index, plan] of plans.entries()) {
       const expected = index === 0 ? plans[2] : plan;
+      await user.click(tacticsTab());
       await user.click(screen.getByRole('button', { name: `Usar ${plan.name}` }));
+      await user.click(lineupTab());
       expect(formation()).toHaveValue(expected.formation);
       expect(posture()).toHaveValue(expected.posture);
       expect(marking()).toHaveValue(expected.marking);

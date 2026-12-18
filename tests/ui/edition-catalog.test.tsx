@@ -4,16 +4,99 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/ui/App';
-import { initialGameData, saveKey, useGameStore } from '../../src/ui/store/gameStore';
+import { careerOf, initialGameData, saveKey, useGameStore } from '../../src/ui/store/gameStore';
 import { closeLeagueRound } from '../../src/engine/league/phases';
+import { allWorldLeagues, worldTeams } from '../../src/engine/career/world';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  localStorage.removeItem(saveKey());
-  localStorage.removeItem(saveKey(1));
+  localStorage.clear();
   useGameStore.setState(initialGameData);
 });
+
+it('retoma a carreira padrão de 13 ligas no automático, nos três slots e no JSON', async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: 'Novo jogo' }));
+  expect(screen.getAllByRole('checkbox').every((checkbox) => (checkbox as HTMLInputElement).checked)).toBe(true);
+  expect(screen.getByText(/13 ligas · 364 clubes/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Escolher clube' }));
+  await user.click((await screen.findAllByRole('button', { name: /^Assumir / }))[0]);
+  const state = useGameStore.getState;
+  const initial = careerOf(state());
+  expect(initial.systems.sponsors).toHaveLength(363);
+  expect(state().saveStatus).toBe('Salvo automaticamente');
+  expect(localStorage.getItem(saveKey())).toBeTruthy();
+  cleanup();
+  useGameStore.setState(initialGameData);
+  state().loadGame();
+  expect(state().error).toBeNull();
+  expect(state().systems.sponsors).toEqual(initial.systems.sponsors);
+
+  state().renameCoach('Treinadora FootBR');
+  state().sponsor('raiz');
+  await state().advanceRound();
+  expect(state().error).toBeNull();
+  state().kickOff();
+  state().tickMatch();
+  state().togglePause();
+  state().changeStyle('attacking');
+  const progress = state().live;
+  const expected = careerOf(state());
+  const commands = state().commands;
+  expect(progress?.games.some(({ minute }) => minute === 1)).toBe(true);
+  expect(commands).toEqual([{ type: 'style', minute: 1, style: 'attacking' }]);
+  expect(expected.systems.sponsors).toHaveLength(364);
+  expect(expected.settings?.activeLeagueIds).toHaveLength(13);
+  expect(worldTeams(expected)).toHaveLength(448);
+  expect(state().saveStatus).toBe('Salvo automaticamente');
+
+  function checkRestored() {
+    expect(state().error).toBeNull();
+    const restored = careerOf(state());
+    expect(restored.settings).toEqual(expected.settings);
+    expect(worldTeams(restored)).toEqual(worldTeams(expected));
+    expect(allWorldLeagues(restored).map(({ schedule }) => schedule)).toEqual(allWorldLeagues(expected).map(({ schedule }) => schedule));
+    expect(restored.systems.coach).toEqual(expected.systems.coach);
+    expect(restored.systems.sponsors).toEqual(expected.systems.sponsors);
+    expect(state().live).toEqual(progress);
+    expect(state().commands).toEqual(commands);
+  }
+
+  const exported = state().exportGame()!;
+  for (const slot of [0, 1, 2, 3]) {
+    if (slot) {
+      state().saveGame(slot);
+      expect(state().saveStatus).toBe(`Salvo no slot ${slot}`);
+    }
+    useGameStore.setState(initialGameData);
+    state().loadGame(slot);
+    checkRestored();
+    if (slot) localStorage.removeItem(saveKey(slot));
+  }
+  useGameStore.setState(initialGameData);
+  state().importGame(exported);
+  checkRestored();
+}, 30000);
+
+it('recusa um contrato duplicado sem substituir o último save recuperável', async () => {
+  const state = useGameStore.getState;
+  await state().startEditionGame(['BR-A'], 20270301);
+  state().selectTeam(state().league!.teams[0].id);
+  const stored = localStorage.getItem(saveKey());
+  const systems = state().systems;
+  const sponsors = systems.sponsors!;
+  expect(stored).toBeTruthy();
+  useGameStore.setState({ systems: { ...systems, sponsors: [...sponsors, sponsors[0]] } });
+  state().saveGame();
+  expect(state().saveStatus).toBe('Falha ao salvar');
+  expect(state().error).toContain('Patrocínios inconsistentes');
+  expect(localStorage.getItem(saveKey())).toBe(stored);
+  useGameStore.setState(initialGameData);
+  state().loadGame();
+  expect(state().systems.sponsors).toEqual(sponsors);
+}, 15000);
 
 it('abre pelo menu, escolhe uma liga, exibe escudos locais e retoma uma partida em andamento', async () => {
   const request = vi.fn().mockRejectedValue(new Error('Sem conexão.'));

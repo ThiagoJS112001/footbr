@@ -25,6 +25,7 @@ export const editionDatabaseVersion = 3;
 export const legacyEditionDatabaseVersion = 2;
 export const editionClubCount = leagueCatalog.reduce((total, league) => total + league.participants, 0);
 export const legacyEditionClubCount = 202;
+export const maxRegionalClubs = 160;
 export const editionLabel = (edition: EditionManifest) => edition.status === 'provisional' ? `${edition.name} · Catálogo provisório` : edition.name;
 
 const positions = ['GK', 'CB', 'LB', 'RB', 'DM', 'CM', 'AM', 'LW', 'RW', 'ST'];
@@ -54,7 +55,7 @@ function editionManifest(value: unknown, catalog: typeof leagueCatalog, count: n
     && (value.status === 'provisional' || value.status === 'official')
     && isCalendarDate(value.referenceDate) && value.referenceDate.startsWith('2027-03-')
     && integer(value.catalogVersion, 1, 1e9) && integer(value.initialSeed, 0, 0xffffffff)
-    && (value.regionalClubCount === undefined || catalog === leagueCatalog && integer(value.regionalClubCount, 4, 160))
+    && (value.regionalClubCount === undefined || catalog === leagueCatalog && integer(value.regionalClubCount, 4, maxRegionalClubs))
     && value.clubCount === count + Number(value.regionalClubCount ?? 0)
     && integer(value.playerCount, Number(value.clubCount) * 18, Number(value.clubCount) * 60)
     && Array.isArray(competitions) && competitions.length === catalog.length && catalog.every(({ id }) => competitions.includes(id))

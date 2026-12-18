@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { maxSaveBytes } from '../../engine/save/save';
 import { useGameStore } from '../store/gameStore';
 import styles from '../App.module.css';
 
@@ -21,7 +22,7 @@ export function SaveControls({ compact = false }: { compact?: boolean }) {
     <label className={styles.importLabel}>Importar save<input type="file" accept=".json,application/json" disabled={!canLoad} onChange={async (e) => {
       const file = e.target.files?.[0];
       if (file) {
-        try { if (file.size > 64_000_000) throw new Error('Arquivo muito grande.'); importGame(await file.text()); }
+        try { if (file.size > maxSaveBytes) throw new Error('Arquivo muito grande.'); importGame(await file.text()); }
         catch { useGameStore.setState({ error: 'Não foi possível ler o arquivo de save.' }); }
       }
       e.target.value = '';

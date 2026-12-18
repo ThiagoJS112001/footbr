@@ -1,6 +1,6 @@
 import { useId, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent } from 'react';
-import type { Player, Team } from '../../engine/models';
-import { autoPickLineup, formationSlots } from '../../engine/league';
+import type { Player, Tactic, Team } from '../../engine/models';
+import { autoPickLineup, formations, formationSlots } from '../../engine/league';
 import { lineupSlotIds, maxReserves } from '../../engine/league/lineup';
 import { nextManagedMatch, seasonComplete } from '../../engine/career/progression';
 import { needsSeasonSponsor, seasonSponsorMessage } from '../../engine/career/sponsors';
@@ -15,7 +15,7 @@ import { Panel } from '../components/Panel';
 import { TacticalPitch } from '../components/TacticalPitch';
 import { PlayerStatus } from '../components/PlayerStatus';
 import { redCardFine } from '../../engine/career/discipline';
-import { averageEffectiveOverall, currency, formationLabel, positionLabels, positionOrder } from '../utils';
+import { averageEffectiveOverall, currency, formationLabel, markingLabels, positionLabels, positionOrder, postureLabels } from '../utils';
 import { conditionTone, TacticsPreparation } from './TacticsPreparation';
 import styles from '../App.module.css';
 import views from './ClubViews.module.css';
@@ -30,6 +30,52 @@ const tabs = [
   { id: 'tactics', label: 'Tática e Instruções', icon: 'target' },
 ] as const;
 type PreparationTab = typeof tabs[number]['id'];
+
+const postureHelp: Record<Tactic['style'], string> = {
+  defensive: 'Protege a defesa e reduz o volume ofensivo.',
+  balanced: 'Equilibra a criação e a exposição da defesa.',
+  attacking: 'Aumenta a criação de chances e a exposição da defesa.',
+};
+
+const markingHelp: Record<Tactic['markingIntensity'], string> = {
+  low: 'Reduz o risco de cartões e enfraquece ligeiramente a defesa.',
+  medium: 'Mantém a força defensiva e o risco de cartões nos valores padrão.',
+  high: 'Reforça a defesa e eleva o risco de cartões.',
+};
+
+function TeamStrategy({ tactic }: { tactic: Tactic }) {
+  const fields = useId();
+  const updateTactic = useGameStore((state) => state.updateTactic);
+
+  return <Panel title="Estratégia da equipe" icon="target" className={preparation.preparationPanel}>
+    <div className={preparation.strategyFields}>
+      <div>
+        <label htmlFor={`${fields}-formation`}>Formação</label>
+        <select id={`${fields}-formation`} value={tactic.formation} aria-describedby={`${fields}-formation-help`}
+          onChange={(event) => updateTactic({ formation: event.target.value as Tactic['formation'] })}>
+          {formations.map((formation) => <option key={formation} value={formation}>{formationLabel(formation)}</option>)}
+        </select>
+        <small id={`${fields}-formation-help`}>Distribui as posições dos titulares no campo.</small>
+      </div>
+      <div>
+        <label htmlFor={`${fields}-posture`}>Postura</label>
+        <select id={`${fields}-posture`} value={tactic.style} aria-describedby={`${fields}-posture-help`}
+          onChange={(event) => updateTactic({ style: event.target.value as Tactic['style'] })}>
+          {Object.entries(postureLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <small id={`${fields}-posture-help`}>{postureHelp[tactic.style]}</small>
+      </div>
+      <div>
+        <label htmlFor={`${fields}-marking`}>Marcação</label>
+        <select id={`${fields}-marking`} value={tactic.markingIntensity} aria-describedby={`${fields}-marking-help`}
+          onChange={(event) => updateTactic({ markingIntensity: event.target.value as Tactic['markingIntensity'] })}>
+          {Object.entries(markingLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <small id={`${fields}-marking-help`}>{markingHelp[tactic.markingIntensity]}</small>
+      </div>
+    </div>
+  </Panel>;
+}
 
 export function LineupScreen({ team }: { team: Team }) {
   const state = useGameStore();
@@ -191,16 +237,19 @@ export function LineupScreen({ team }: { team: Team }) {
     </div>
     <div id={`${tabGroup}-lineup-panel`} role="tabpanel" aria-labelledby={`${tabGroup}-lineup`} hidden={tab !== 'lineup'}>
       {tab === 'lineup' && <div className={`${views.split} ${views.lineup}`}>
-        <Panel title="Titulares" icon="lineup" className={`${views.surface} ${views.pitchPanel}`}
-          action={<span className={styles.pill}>{formationLabel(tactic.formation)}</span>}>
-          <div className={views.pitch}>
-            <TacticalPitch formation={tactic.formation} players={starters} variant="lineup"
-              previewPlayer={(index) => canDropStarter(index) ? dragged : undefined} getSlotProps={(index) => ({
-                ...dragSource(starters[index]),
-                ...starterDrop(index),
-              })} />
-          </div>
-        </Panel>
+        <div className={views.stack}>
+          <TeamStrategy tactic={tactic} />
+          <Panel title="Titulares" icon="lineup" className={`${views.surface} ${views.pitchPanel}`}
+            action={<span className={styles.pill}>{formationLabel(tactic.formation)}</span>}>
+            <div className={views.pitch}>
+              <TacticalPitch formation={tactic.formation} players={starters} variant="lineup"
+                previewPlayer={(index) => canDropStarter(index) ? dragged : undefined} getSlotProps={(index) => ({
+                  ...dragSource(starters[index]),
+                  ...starterDrop(index),
+                })} />
+            </div>
+          </Panel>
+        </div>
         <section className={`${styles.panel} ${views.surface} ${views.lineupTable} ${views.dense}`}>
           <p className={views.lineupHint}>{benchFull ? 'Banco cheio. Arraste um não relacionado sobre um reserva para trocar.' : 'Arraste jogadores sobre outro jogador para trocar ou sobre o cabeçalho da lista para mover.'}</p>
           {renderGroup('Reservas')}
@@ -209,7 +258,7 @@ export function LineupScreen({ team }: { team: Team }) {
       </div>}
     </div>
     <div id={`${tabGroup}-tactics-panel`} role="tabpanel" aria-labelledby={`${tabGroup}-tactics`} hidden={tab !== 'tactics'}>
-      {tab === 'tactics' && <TacticsPreparation career={career} team={team} lineup={lineup} tactic={tactic}
+      {tab === 'tactics' && <TacticsPreparation career={career} team={team} lineup={lineup}
         starters={positionedStarters} fitness={fitness} showLineup={() => focusTab('lineup')} />}
     </div>
   </>;

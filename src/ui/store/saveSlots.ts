@@ -52,24 +52,56 @@ export function readSlotData(slot: number, raw: string): string | Promise<string
 }
 
 export function writeSlot(slot: number, data: string, info?: SaveSlotInfo): void | Promise<void> {
-  if (typeof window !== 'undefined' && window.footbrDesktop) { window.footbrDesktop.writeSave(slot, data); return; }
-  if (typeof localStorage === 'undefined') return;
+  if (typeof window !== 'undefined' && window.footbrDesktop) {
+    window.footbrDesktop.writeSave(slot, data);
+    if (window.footbrDesktop.readSave(slot) !== data) throw new Error('Não foi possível confirmar o arquivo gravado.');
+    return;
+  }
+  if (typeof localStorage === 'undefined') throw new Error('Armazenamento local indisponível.');
   const key = saveKey(slot);
   const metadata = info ? slotPrefix + JSON.stringify(info) + '\n' : '';
   const previous = pendingWrites.get(slot);
   const external = info && typeof indexedDB !== 'undefined';
   if (!external || !previous && data.length <= 950_000) {
-    try { localStorage.setItem(key, metadata + data); return; }
+    try {
+      const record = metadata + data;
+      localStorage.setItem(key, record);
+      if (localStorage.getItem(key) !== record) throw new Error('Não foi possível confirmar o slot gravado.');
+      return;
+    }
     catch (error) { if (!external || !(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw error; }
   }
   const write = (previous?.catch(() => {}) ?? Promise.resolve()).then(openDatabase).then((db) => new Promise<void>((resolve, reject) => {
+    const previousMetadata = localStorage.getItem(key);
     const transaction = db.transaction(storeName, 'readwrite');
-    transaction.objectStore(storeName).put(data, slot);
-    transaction.oncomplete = () => {
-      try { localStorage.setItem(key, metadata); resolve(); }
-      catch (error) { reject(error); }
+    const store = transaction.objectStore(storeName);
+    store.put(data, slot);
+    const verification = store.get(slot);
+    let metadataWritten = false;
+    let failure: unknown;
+    verification.onsuccess = () => {
+      try {
+        if (verification.result !== data) throw new Error('Não foi possível confirmar o slot gravado.');
+        localStorage.setItem(key, metadata);
+        metadataWritten = true;
+        if (localStorage.getItem(key) !== metadata) throw new Error('Não foi possível confirmar a identificação do slot.');
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
     };
-    transaction.onabort = () => reject(transaction.error);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => {
+      try {
+        if (metadataWritten && localStorage.getItem(key) === metadata) {
+          if (previousMetadata === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, previousMetadata);
+        }
+      } catch (error) {
+        failure ??= error;
+      }
+      reject(failure ?? transaction.error ?? new Error('Gravação do slot interrompida.'));
+    };
   })).finally(() => { if (pendingWrites.get(slot) === write) pendingWrites.delete(slot); });
   pendingWrites.set(slot, write);
   return write;

@@ -169,10 +169,8 @@ describe('componentes da interface', () => {
     await user.click(screen.getByRole('button', { name: 'Preparar partida' }));
     expect(screen.getByRole('heading', { name: 'Escalação e tática' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Campo tático/ }).querySelectorAll('[draggable="true"]')).toHaveLength(11);
-    await user.click(screen.getByRole('tab', { name: 'Tática e Instruções' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Formação' }), '4-1-2-1-2');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Postura' }), 'attacking');
-    await user.click(screen.getByRole('tab', { name: 'Escalação' }));
     const diamond = screen.getByRole('img', { name: 'Campo tático na formação 4-4-2 Losango' });
     expect(diamond.querySelectorAll('[draggable="true"]')).toHaveLength(11);
     expect(diamond.querySelectorAll('[role="meter"]')).toHaveLength(11);

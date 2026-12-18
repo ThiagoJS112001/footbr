@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCareer } from '../src/engine/career/career';
-import { encodeSave } from '../src/engine/save/save';
-import { decodeStoredSave, encodeStoredSave } from '../src/ui/store/saveStorage';
+import { encodeSave, maxSaveBytes } from '../src/engine/save/save';
+import { decodeStoredSave, encodeStoredLiveSave, encodeStoredSave } from '../src/ui/store/saveStorage';
 
 describe('armazenamento de carreiras longas', () => {
   it('comprime um save real e recupera o JSON original, incluindo acentos', () => {
@@ -19,7 +19,15 @@ describe('armazenamento de carreiras longas', () => {
     const bytes = Uint8Array.from(atob(pieces[3]), (c) => c.charCodeAt(0));
     bytes[bytes.length - 8] ^= 255;
     expect(() => decodeStoredSave(pieces.slice(0, 3).join(':') + ':' + btoa(String.fromCharCode(...bytes)))).toThrow('corrompido');
-    new DataView(bytes.buffer).setUint32(bytes.length - 4, 30_000_001, true);
+    new DataView(bytes.buffer).setUint32(bytes.length - 4, maxSaveBytes + 1, true);
     expect(() => decodeStoredSave(pieces.slice(0, 3).join(':') + ':' + btoa(String.fromCharCode(...bytes)))).toThrow('limite');
+  });
+  it('aplica ao progresso ao vivo o mesmo limite na escrita e na leitura', () => {
+    const raw = '{"version":5,"data":{"progress":null}}';
+    const base = encodeStoredSave(raw);
+    const progress = { minute: 12 };
+    expect(JSON.parse(decodeStoredSave(encodeStoredLiveSave(base, raw.length, progress))).data.progress).toEqual(progress);
+    expect(() => encodeStoredLiveSave(base, raw.length, 'x'.repeat(250_000))).toThrow('limite');
+    expect(() => encodeStoredLiveSave(base, maxSaveBytes, progress)).toThrow('limite');
   });
 });

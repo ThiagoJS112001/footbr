@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { initialGameData, useGameStore } from '../../src/ui/store/gameStore';
 import { availableJobs, createBoard } from '../../src/engine/career/board';
@@ -8,7 +9,10 @@ import { arrangeDivisions, worldLeagues } from '../../src/engine/career/world';
 import { decodeSave } from '../../src/engine/save/save';
 import { finishMatch } from '../../src/engine/simulation/simulateMatch';
 
-beforeEach(() => useGameStore.setState({ ...initialGameData }));
+beforeEach(() => {
+  localStorage.clear();
+  useGameStore.setState({ ...initialGameData });
+});
 function prepareLineup() {
   const state = useGameStore.getState();
   useGameStore.setState(repairLineup(careerOf(state), state.lineup));

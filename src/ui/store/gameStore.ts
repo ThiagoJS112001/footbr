@@ -17,7 +17,7 @@ import { coachOf, nameCoach, respondBet, setCoach } from '../../engine/career/co
 import { needsSeasonSponsor, prepareAiSponsors, seasonSponsorMessage, signSponsor } from '../../engine/career/sponsors';
 import { offerYouth, scoutYouth } from '../../engine/career/youthMarket';
 import type { Career } from '../../engine/career/career';
-import { decodeSave, encodeSave } from '../../engine/save/save';
+import { decodeSave, encodeSave, maxSaveBytes, validateSaveProgress } from '../../engine/save/save';
 import type { MatchCommand, SaveData } from '../../engine/save/save';
 import { createSystems, emptySystems } from '../../engine/career/bootstrap';
 import { cupLeague, managedCup, resolveBackgroundCup } from '../../engine/career/cup';
@@ -127,21 +127,21 @@ export function careerOf(state: GameData): Career {
   const { league, otherLeague, extraLeague, additionalLeagues, settings, seed, selectedTeamId, season, lineup, finances, history, freeAgents, news, systems, source } = state;
   return { league, otherLeague, extraLeague, additionalLeagues, settings, seed, selectedTeamId, season, lineup, finances, history, freeAgents, news, systems, source };
 }
-function replay(data: SaveData): RoundSession | null {
+function replay(data: SaveData, checkpoint?: { session: RoundSession; commands: MatchCommand[] }): RoundSession | null {
   if (!data.progress) return null;
   const c = data.career;
   const competition = data.progress.competition ?? 'league';
   const cup = competition === 'league' ? undefined : managedCup(c, competition);
   const version = data.progress.engineVersion ?? (worldTeams(c).every((t) => t.squad.every((p) => p.trait === undefined)) ? 1 : 2);
   const config = version === 1 ? { ...simulationConfig, personality: false } : version === 2 ? { ...simulationConfig, legacyPositions: true as const } : simulationConfig;
-  let live = startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : leagueSeed(c, c.league),
+  let live = checkpoint?.session ?? startRound(cup ? cupLeague(c, cup) : c.league, cup ? (seasonSeed(c) ^ 0xc0ffee) >>> 0 : leagueSeed(c, c.league),
     { ...(c.lineup ? { [c.selectedTeamId!]: c.lineup } : {}), ...data.progress.lineups }, config,
     c.settings || data.progress.compactRivals ? c.selectedTeamId! : undefined);
   const fixture = live.fixtures.find((match) => match.homeTeamId === c.selectedTeamId || match.awayTeamId === c.selectedTeamId);
   const kickoff = fixture ? live.kickoffs[fixture.id] : live.clock;
   const clock = data.progress.clock ?? kickoff + data.progress.minute;
   if (clock < kickoff) throw new Error('Relógio da rodada inválido no save.');
-  for (const command of data.progress.commands) {
+  for (const command of data.progress.commands.slice(checkpoint?.commands.length ?? 0)) {
     live = advanceRoundClock(live, kickoff + command.minute);
     live = applyCommand(live, c.selectedTeamId!, command);
   }
@@ -184,7 +184,9 @@ function saveData(state: GameData, progress: SaveData['progress']): SaveData {
 }
 
 export const useGameStore = create<GameData & GameActions>((set, get) => {
-  let liveBase: { league: League | null; systems: Career['systems']; serialized: string } | undefined;
+  let liveBase: { fixtures: RoundSession['fixtures']; league: League | null; systems: Career['systems'];
+    data: SaveData; serialized: string; bytes: number;
+    checkpoint?: { session: RoundSession; commands: MatchCommand[] } } | undefined;
   let latestSave = 0;
   const fail = (error: unknown) => set({ error: error instanceof Error ? error.message : 'Não foi possível concluir a ação.' });
   const autoSave = () => get().saveGame(0);
@@ -582,7 +584,11 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
     saveGame: (slot = 0) => {
       const operation = ++latestSave;
       const saved = () => { if (operation === latestSave) set({ saveStatus: slot ? `Salvo no slot ${slot}` : 'Salvo automaticamente' }); };
-      const failed = () => { if (operation === latestSave) set({ saveStatus: 'Falha ao salvar', error: 'Não foi possível gravar o save. Exporte uma cópia do progresso.' }); };
+      const failed = (error: unknown) => {
+        if (operation !== latestSave) return;
+        const reason = error instanceof Error ? error.message : 'Falha no armazenamento.';
+        set({ saveStatus: 'Falha ao salvar', error: `Não foi possível confirmar o save. ${reason}` });
+      };
       try {
         if (![0, 1, 2, 3].includes(slot)) throw new Error('Slot inválido.');
         const state = get();
@@ -590,19 +596,32 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
         const club = state.league?.teams.find((item) => item.id === state.selectedTeamId);
         const summary = state.settings && club ? { teamName: club.name, leagueName: state.league!.name, season: state.season } : undefined;
         let stored: string;
-        if (progress) {
-          if (!liveBase || liveBase.league !== state.league || liveBase.systems !== state.systems) {
-            liveBase = { league: state.league, systems: state.systems, serialized: encodeStoredSave(encodeSave(saveData(state, null)), !!state.settings) };
+        if (state.live && progress) {
+          if (!liveBase || liveBase.fixtures !== state.live.fixtures || liveBase.league !== state.league || liveBase.systems !== state.systems) {
+            const raw = encodeSave(saveData(state, null));
+            liveBase = { fixtures: state.live.fixtures, league: state.league, systems: state.systems, data: decodeSave(raw),
+              serialized: encodeStoredSave(raw, !!state.settings), bytes: new TextEncoder().encode(raw).byteLength };
           }
-          stored = encodeStoredLiveSave(liveBase.serialized, progress);
+          validateSaveProgress(liveBase.data.career, progress);
+          const previous = liveBase.checkpoint;
+          const checkpoint = previous && previous.session.clock <= state.live.clock
+            && previous.commands.every((command, index) => command === progress.commands[index]) ? previous : undefined;
+          const session = replay({ ...liveBase.data, progress }, checkpoint)!;
+          stored = encodeStoredLiveSave(liveBase.serialized, liveBase.bytes, progress);
+          liveBase.checkpoint = { session, commands: progress.commands };
         } else {
           liveBase = undefined;
-          stored = encodeStoredSave(encodeSave(saveData(state, progress)), !!state.settings);
+          const raw = encodeSave(saveData(state, null));
+          decodeSave(raw);
+          stored = encodeStoredSave(raw, !!state.settings);
         }
         const writing = writeSlot(slot, stored, summary);
-        if (writing) void writing.then(saved, failed);
+        if (writing) {
+          set({ saveStatus: 'Salvando…' });
+          void writing.then(saved, failed);
+        }
         else saved();
-      } catch { failed(); }
+      } catch (error) { failed(error); }
     },
     loadGame: (slot = 0) => {
       try {
@@ -625,7 +644,10 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
     exportGame: () => {
       try {
         const s = get();
-        return encodeSave(saveData(s, saveProgress(s)));
+        const raw = encodeSave(saveData(s, saveProgress(s)));
+        if (new TextEncoder().encode(raw).byteLength > maxSaveBytes) throw new Error('Arquivo de save muito grande.');
+        replay(decodeSave(raw));
+        return raw;
       } catch (error) { fail(error); return null; }
     },
     importGame: (raw) => { try { restore(raw); autoSave(); } catch (error) { fail(error); } },
