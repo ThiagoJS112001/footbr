@@ -141,6 +141,53 @@ describe('componentes da interface', () => {
     }
   });
 
+  it('exclui apenas o slot confirmado e atualiza a opção de continuar', async () => {
+    const store = useGameStore.getState();
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    const previous = [0, 2].map((slot) => localStorage.getItem(saveKey(slot)));
+    try {
+      const career = createCareer(2026);
+      store.startCustomGame(career);
+      store.selectTeam(career.league.teams[0].id);
+      store.saveGame(2);
+      const automatic = localStorage.getItem(saveKey(0));
+      const manual = localStorage.getItem(saveKey(2));
+      expect(automatic).toBeTruthy();
+      expect(manual).toBeTruthy();
+
+      useGameStore.setState(initialGameData);
+      render(<App />);
+      await user.click(screen.getByText('Gerenciar saves'));
+      const select = await screen.findByRole('combobox', { name: 'Arquivo' });
+      await user.selectOptions(select, '2');
+      const remove = screen.getByRole('button', { name: 'Excluir save' });
+      await user.click(remove);
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Slot 2'));
+      expect(localStorage.getItem(saveKey(2))).toBe(manual);
+
+      await user.click(remove);
+      await screen.findByText('Slot 2 excluído');
+      expect(localStorage.getItem(saveKey(2))).toBeNull();
+      expect(localStorage.getItem(saveKey(0))).toBe(automatic);
+      expect(remove).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Continuar jogo' })).toBeEnabled();
+
+      await user.selectOptions(select, '0');
+      await user.click(remove);
+      await screen.findByText('Save automático excluído');
+      expect(localStorage.getItem(saveKey(0))).toBeNull();
+      expect(screen.getByRole('button', { name: 'Continuar jogo' })).toBeDisabled();
+    } finally {
+      confirm.mockRestore();
+      [0, 2].forEach((slot, index) => {
+        const value = previous[index];
+        if (value === null) localStorage.removeItem(saveKey(slot));
+        else localStorage.setItem(saveKey(slot), value);
+      });
+    }
+  });
+
   it('permite novo jogo, escolha, navegação e avanço de rodada pelo painel', async () => {
     const user = userEvent.setup();
     render(<App />);

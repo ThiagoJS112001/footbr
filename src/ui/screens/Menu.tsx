@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ClipboardList, Database, Megaphone, PlusCircle } from 'lucide-react';
 import { decodeSave } from '../../engine/save/save';
 import { Brand } from '../components/Brand';
 import { ClubBadge } from '../components/ClubBadge';
 import { Icon } from '../components/Icon';
+import { SaveControls } from '../components/SaveControls';
 import { TacticalPitch } from '../components/TacticalPitch';
 import { useGameStore } from '../store/gameStore';
 import { readSlot, saveSlotInfo } from '../store/saveSlots';
@@ -35,6 +36,7 @@ const features = [
 
 export function Menu() {
   const { league, selectedTeamId, navigate, error, live, isAdvancing, loadGame, saveStatus, lineup, season, source } = useGameStore();
+  const [showSaves, setShowSaves] = useState(false);
   const savedSlot = useMemo(findSavedSlot, [saveStatus]);
   const formation = lineup?.tactic.formation ?? '4-4-2';
   const club = league?.teams.find(({ id }) => id === selectedTeamId);
@@ -58,6 +60,10 @@ export function Menu() {
             {source?.edition && club ? <ClubBadge name={club.name} image={club.identity?.facts.image} /> : <Icon name="match" />} {live ? 'Retomar partida' : 'Continuar jogo'} <Icon name="next" />
           </button>
         </div>
+        <details className={styles.saveManager} onToggle={(event) => setShowSaves(event.currentTarget.open)}>
+          <summary>Gerenciar saves</summary>
+          {showSaves && <SaveControls compact manageOnly />}
+        </details>
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </section>
 

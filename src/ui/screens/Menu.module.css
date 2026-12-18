@@ -70,6 +70,14 @@
 .actions .newGame { min-height: 56px; border-color: #22ea587a; background: linear-gradient(#13c749, #08772d); color: #fff; }
 .actions button:hover:not(:disabled) { border-color: var(--accent); filter: brightness(1.18); }
 .menu button:disabled { opacity: .6; cursor: not-allowed; }
+.saveManager {
+  margin-top: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--menu-border);
+  border-radius: 10px;
+  background: var(--menu-surface);
+}
+.saveManager summary { cursor: pointer; font-size: .9rem; font-weight: 750; }
 
 .panel {
   min-width: 0;

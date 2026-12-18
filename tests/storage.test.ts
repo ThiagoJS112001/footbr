@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createCareer } from '../src/engine/career/career';
 import { encodeSave, maxSaveBytes } from '../src/engine/save/save';
 import { decodeStoredSave, encodeStoredLiveSave, encodeStoredSave } from '../src/ui/store/saveStorage';
+import { deleteSlot } from '../src/ui/store/saveSlots';
 
 describe('armazenamento de carreiras longas', () => {
   it('comprime um save real e recupera o JSON original, incluindo acentos', () => {
@@ -29,5 +30,20 @@ describe('armazenamento de carreiras longas', () => {
     expect(JSON.parse(decodeStoredSave(encodeStoredLiveSave(base, raw.length, progress))).data.progress).toEqual(progress);
     expect(() => encodeStoredLiveSave(base, raw.length, 'x'.repeat(250_000))).toThrow('limite');
     expect(() => encodeStoredLiveSave(base, maxSaveBytes, progress)).toThrow('limite');
+  });
+
+  it('exclui somente o arquivo selecionado na ponte do desktop', () => {
+    const files = new Map([[0, 'automático'], [2, 'manual']]);
+    const deleteSave = vi.fn((slot: number) => { files.delete(slot); });
+    vi.stubGlobal('window', { footbrDesktop: { deleteSave, readSave: (slot: number) => files.get(slot) ?? null } });
+    try {
+      expect(() => deleteSlot(4)).toThrow('Slot inválido');
+      expect(deleteSave).not.toHaveBeenCalled();
+      deleteSlot(2);
+      expect(deleteSave).toHaveBeenCalledExactlyOnceWith(2);
+      expect([...files]).toEqual([[0, 'automático']]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

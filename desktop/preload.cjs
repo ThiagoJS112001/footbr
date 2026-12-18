@@ -9,4 +9,5 @@ function request(channel, ...args) {
 contextBridge.exposeInMainWorld('footbrDesktop', {
   readSave: (slot) => request('footbr:read-save', slot),
   writeSave: (slot, data) => request('footbr:write-save', slot, data),
+  deleteSave: (slot) => request('footbr:delete-save', slot),
 });

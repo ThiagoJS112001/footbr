@@ -30,7 +30,7 @@ import { assessProspect, promoteProspect, releaseProspect } from '../../engine/c
 import { takeJob } from '../../engine/career/board';
 import { resetUiPreferences } from './uiStore';
 import { decodeStoredSave, encodeStoredLiveSave, encodeStoredSave } from './saveStorage';
-import { readSlot, readSlotData, writeSlot } from './saveSlots';
+import { deleteSlot, readSlot, readSlotData, writeSlot } from './saveSlots';
 import { simulationConfig } from '../../engine/simulation/config';
 import { completeSeasonAwards } from '../../engine/career/awards';
 import { createInternationalCareer } from '../../engine/career/international';
@@ -110,6 +110,7 @@ interface GameActions {
   beginNextSeason: () => void;
   saveGame: (slot?: number) => void;
   loadGame: (slot?: number) => void;
+  deleteGame: (slot: number) => Promise<void>;
   exportGame: () => string | null;
   importGame: (raw: string) => void;
 }
@@ -640,6 +641,18 @@ export const useGameStore = create<GameData & GameActions>((set, get) => {
           }).catch((error) => { if (get().league === previous) { set({ isAdvancing: false }); fail(error); } });
         }
       } catch (error) { fail(error); }
+    },
+    deleteGame: async (slot) => {
+      if (get().live || get().isAdvancing) return;
+      set({ isAdvancing: true, error: null });
+      try {
+        await deleteSlot(slot);
+        const saveStatus = slot === 0 ? 'Save automático excluído' : `Slot ${slot} excluído`;
+        set({ saveStatus, isAdvancing: false });
+      } catch (error) {
+        set({ saveStatus: 'Falha ao excluir', isAdvancing: false });
+        fail(error);
+      }
     },
     exportGame: () => {
       try {
